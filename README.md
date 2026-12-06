@@ -26,14 +26,14 @@ chapters.
 
 ## Install
 
-On the box: open **Catalogue** on Home, pick **Jellyfin**, then **Install**.
-(The Catalogue comes with TV OS from
-[RichardDorian/tvos#47](https://github.com/RichardDorian/tvos/pull/47) on;
-before it, install by hand as below.)
-The Catalogue downloads the release named in TV OS, checks its SHA-256 and
-puts it on Home. **Remove** in the same place uninstalls it.
+On the box: open **App Store** on Home, pick **Jellyfin**, then **Install**.
+Jellyfin is in TV OS's own repository; on a box whose App Store doesn't
+list it yet, add this repository in **App Store > Repositories**: type
+`DimMarr/tvos-jellyfin`. The App Store installs the latest release, checks
+its SHA-256 and puts it on Home; it says when an update is out. **Remove**
+in the same place uninstalls it.
 
-By hand (a box without the Catalogue, or a version of your own): download
+By hand (a box without the App Store, or a version of your own): download
 `tvos-jellyfin-<version>-x86_64-linux-gnu.tar.gz` and its `.sha256` from the
 [latest release](https://github.com/DimMarr/tvos-jellyfin/releases/latest),
 then, on the data partition:

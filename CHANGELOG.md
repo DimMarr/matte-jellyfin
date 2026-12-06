@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Each release publishes `tvos-package.toml`, through which TV OS's App
+  Store finds the package, and the repository has a `tvos-repo.toml`, so
+  `DimMarr/tvos-jellyfin` can be added as an App Store repository.
+
 ## [0.1.0] - 2026-12-06
 
 First release as an app of its own, installed from TV OS's Catalogue

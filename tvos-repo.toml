@@ -1,0 +1,20 @@
+# This repository as a TV OS app repository (TV OS's
+# docs/apps/repository.md): in the App Store, Repositories > Add, type
+# DimMarr/tvos-jellyfin. TV OS's own repository lists Jellyfin too.
+
+format = 1
+name = "Jellyfin for TV OS"
+description = "The Jellyfin app, from its own repository."
+homepage = "https://github.com/DimMarr/tvos-jellyfin"
+
+[[apps]]
+id = "tvos.jellyfin"
+source = "github:DimMarr/tvos-jellyfin"
+name = "Jellyfin"
+summary = "Your own Jellyfin server's films and shows"
+description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
+color = "#6B4FC8"
+mono = "Je"
+icon = "jellyfin-tile.png"
+screenshots = ["docs/screenshots/films.png", "docs/screenshots/film.png"]
+categories = ["video"]
