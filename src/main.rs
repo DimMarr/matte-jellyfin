@@ -167,6 +167,12 @@ struct UpNext {
 }
 
 impl UpNext {
+    /// How much of the countdown has gone, 0 to 1.
+    fn progress(&self) -> f32 {
+        let d = self.ends.saturating_duration_since(Instant::now());
+        1.0 - d.as_secs_f32() / COUNTDOWN.as_secs_f32()
+    }
+
     /// Whole seconds before it starts, rounded up.
     fn left(&self) -> u64 {
         let d = self.ends.saturating_duration_since(Instant::now());
@@ -653,7 +659,13 @@ impl Jellyfin {
             Event::PlaybackProgress(p) => self.progress(p),
             Event::PlaybackEnded(r) => self.ended(r),
             Event::Stop => self.stopping(),
-            Event::Visible(v) => self.visible = v,
+            Event::Visible(v) => {
+                self.visible = v;
+                // Asleep, or Home: nothing starts on a screen nobody sees.
+                if !v {
+                    self.cancel_next();
+                }
+            }
             Event::System(_) => {}
         }
     }
@@ -1518,9 +1530,12 @@ impl Jellyfin {
     /// The episode after `ended`, counted down; nothing after the finale.
     fn find_next(&mut self, ended: Item) {
         let (series, id) = (ended.series_id.clone(), ended.id.clone());
+        let here = self.here();
         self.ask(
             move |api| api.next_episode(&series, &id),
             move |j, r| match r {
+                // The viewer has gone elsewhere meanwhile: not there.
+                Ok(Some(_)) if j.here() != here => log::info!("jellyfin: moved on, no countdown"),
                 Ok(Some(next)) => j.up_next(ended.id, next),
                 Ok(None) => log::info!("jellyfin: that was the show's last episode"),
                 // The viewer is back on the page, as without a next one.
@@ -1529,15 +1544,28 @@ impl Jellyfin {
         );
     }
 
+    /// Where the viewer is: what is open, and the focus in it.
+    fn here(&self) -> (Place, Option<String>, usize, usize, usize) {
+        (self.place(), self.pages.last().map(|p| p.item.id.clone()), self.nav.section, self.nav.item, self.nav.row)
+    }
+
+    /// Close the countdown, if it is up, without playing.
+    fn cancel_next(&mut self) {
+        if matches!(self.over.last(), Some(Over::Next(_))) {
+            self.close_over();
+            self.nav.pop();
+        }
+    }
+
     /// Show `next` over the app and count down to it.
     fn up_next(&mut self, after: String, next: Item) {
-        if !self.over.is_empty() || self.playing.is_some() || self.starting {
+        if !self.over.is_empty() || self.playing.is_some() || self.starting || !self.visible {
             return;
         }
         log::info!("jellyfin: next episode {} in {} s", next.id, COUNTDOWN.as_secs());
         self.load_still(&next);
         self.open_over(Over::Next(Box::new(UpNext { after, item: next, ends: Instant::now() + COUNTDOWN, still: None })));
-        self.ticker.start(slint::TimerMode::Repeated, Duration::from_secs(1), || with(|j| j.tick()));
+        self.ticker.start(slint::TimerMode::Repeated, Duration::from_millis(100), || with(|j| j.tick()));
     }
 
     /// A second of the countdown has gone.
@@ -1561,6 +1589,32 @@ impl Jellyfin {
         self.scroll = 0.0;
         if let Some(p) = self.pages.last_mut().filter(|p| p.item.id == n.after) {
             p.item = n.item.clone();
+        }
+        // Into the next season: the season under the page becomes it too.
+        let below = self.pages.len().checked_sub(2).and_then(|i| self.pages.get(i));
+        if let Some(old) = below.filter(|p| p.item.kind == Kind::Season && !n.item.season_id.is_empty() && p.item.id != n.item.season_id) {
+            let (old, season) = (old.item.id.clone(), n.item.season_id.clone());
+            self.ask(
+                move |api| api.item(&season),
+                move |j, r| {
+                    let Ok(season) = r else { return };
+                    let Some(p) = j.pages.iter_mut().find(|p| p.item.id == old) else { return };
+                    let (series, id) = (p.series.clone(), season.id.clone());
+                    (p.item, p.children, p.loading) = (season, vec![], true);
+                    let of = id.clone();
+                    j.ask(
+                        move |api| api.episodes(&series, &id),
+                        move |j, r| {
+                            let Some(p) = j.pages.iter_mut().find(|p| p.item.id == of) else { return };
+                            p.loading = false;
+                            match r {
+                                Ok(l) => p.children = l.items,
+                                Err(e) => p.error = Some(explain(&e)),
+                            }
+                        },
+                    );
+                },
+            );
         }
         self.play(n.item, 0);
     }
@@ -1726,7 +1780,7 @@ impl Jellyfin {
         let section = self.nav.section;
         let grid = place == Place::Library && section != SECTION_ACCOUNT;
         let next = match self.over.last() {
-            Some(Over::Next(n)) => Some((n.item.clone(), n.left(), n.still.clone())),
+            Some(Over::Next(n)) => Some((n.item.clone(), n.left(), n.still.clone(), n.progress())),
             _ => None,
         };
         let top = if next.is_some() {
@@ -1826,12 +1880,10 @@ impl Jellyfin {
         });
         ui.set_code(self.code().map(|c| c.text.as_str()).unwrap_or_default().into());
         ui.set_up_next(next.is_some());
-        if let Some((_, left, still)) = &next {
-            let left = *left;
+        if let Some((_, left, still, progress)) = &next {
+            let (left, progress) = (*left, *progress);
             ui.set_countdown(left as i32);
-            // Where the ring will be in a second: it moves there meanwhile.
-            let gone = COUNTDOWN.as_secs().saturating_sub(left.saturating_sub(1));
-            ui.set_countdown_progress(gone as f32 / COUNTDOWN.as_secs() as f32);
+            ui.set_countdown_progress(progress);
             ui.set_has_still(still.is_some());
             ui.set_still(still.clone().unwrap_or_default());
         }
