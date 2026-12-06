@@ -26,9 +26,9 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
 }
 
 fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
-    let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(png_path).unwrap()));
     let mut reader = decoder.read_info().unwrap();
-    let mut buf = vec![0; reader.output_buffer_size()];
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (1920, 1080));
     let i = ((y * info.width + x) * 3) as usize;
