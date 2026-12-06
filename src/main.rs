@@ -170,7 +170,9 @@ impl UpNext {
     /// How much of the countdown has gone, 0 to 1.
     fn progress(&self) -> f32 {
         let d = self.ends.saturating_duration_since(Instant::now());
-        1.0 - d.as_secs_f32() / COUNTDOWN.as_secs_f32()
+        // In hundredths, as often as it is drawn: the same frame twice is
+        // the same picture (screenshots).
+        ((1.0 - d.as_secs_f32() / COUNTDOWN.as_secs_f32()) * 100.0).floor() / 100.0
     }
 
     /// Whole seconds before it starts, rounded up.
