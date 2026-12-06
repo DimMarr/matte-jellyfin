@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn the_row_names_the_show_and_opens_the_episode() {
         let id = "0123456789abcdef0123456789abcdef";
-        let items = vec![(episode(id, "Severance", 2, 4, "Woe's Hollow"), Some(PathBuf::from("/data/app-data/tvos.jellyfin/next-up/x.jpg")))];
+        let items = vec![(episode(id, "Severance", 2, 4, "Woe's Hollow"), Some(PathBuf::from("/data/app-data/dev.dimmarr.jellyfin/next-up/x.jpg")))];
         let c = channel(&items);
         assert_eq!((c.id.as_str(), c.kind), (CHANNEL, ChannelKind::UpNext));
         let card = &c.items[0];
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(card.subtitle, "S2 · E4 · Woe's Hollow");
         assert_eq!(card.uri, format!("jellyfin://item/{id}"));
         assert_eq!(card.progress, Some(0.25), "left a quarter of the way in");
-        assert_eq!(card.image.as_deref(), Some("/data/app-data/tvos.jellyfin/next-up/x.jpg"));
+        assert_eq!(card.image.as_deref(), Some("/data/app-data/dev.dimmarr.jellyfin/next-up/x.jpg"));
         assert_eq!(item_of(&card.uri), Some(id));
     }
 
