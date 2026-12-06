@@ -13,6 +13,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows what it is: *Play now* starts it at once, *Cancel* or Back stays
   on the page. Nothing starts after a show's last episode. With Reduce
   motion on, the countdown is only the number.
+- A show's page starts with the episode to watch: *Resume S2 · E5*,
+  *Play S1 · E1*, or *Play again* once all were seen (the server's Next
+  up for that show). A season's page does the same within the season.
+- *Mark as watched* / *Mark as unwatched* on the page of a film, an
+  episode, a season or a show (a season or a show is asked first). Marks,
+  counts, the show's first button and Home's Next up follow.
+
+### Changed
+
+- An episode in a season's list opens its page (Play, Resume, Mark as
+  watched) instead of playing at once; the season's first button plays
+  the next one to watch.
 
 ### Fixed
 
