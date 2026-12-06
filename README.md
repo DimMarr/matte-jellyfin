@@ -40,8 +40,8 @@ then, on the data partition:
 
 ```sh
 sha256sum -c tvos-jellyfin-*.tar.gz.sha256
-mkdir -p apps/tvos.jellyfin
-tar -xzf tvos-jellyfin-*.tar.gz -C apps/tvos.jellyfin
+mkdir -p apps/dev.dimmarr.jellyfin
+tar -xzf tvos-jellyfin-*.tar.gz -C apps/dev.dimmarr.jellyfin
 ```
 
 Restart the box: Jellyfin is on Home.
@@ -107,9 +107,9 @@ this app as an installed app:
 
 ```sh
 cargo build
-mkdir -p ~/tvos-apps/tvos.jellyfin/bin
-cp app.toml jellyfin-tile.png ~/tvos-apps/tvos.jellyfin/
-cp target/debug/tvos-jellyfin ~/tvos-apps/tvos.jellyfin/bin/
+mkdir -p ~/tvos-apps/dev.dimmarr.jellyfin/bin
+cp app.toml jellyfin-tile.png ~/tvos-apps/dev.dimmarr.jellyfin/
+cp target/debug/tvos-jellyfin ~/tvos-apps/dev.dimmarr.jellyfin/bin/
 cd ../tvos && TVOS_APPS_DIRS=$PWD/src/apps:$HOME/tvos-apps just run-desktop
 ```
 

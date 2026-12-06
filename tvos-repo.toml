@@ -8,7 +8,7 @@ description = "The Jellyfin app, from its own repository."
 homepage = "https://github.com/DimMarr/tvos-jellyfin"
 
 [[apps]]
-id = "tvos.jellyfin"
+id = "dev.dimmarr.jellyfin"
 source = "github:DimMarr/tvos-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"

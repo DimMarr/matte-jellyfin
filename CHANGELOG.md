@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+### Changed
+
+- The app's id is now `dev.dimmarr.jellyfin` (it was `tvos.jellyfin`:
+  `tvos.` is for TV OS's own apps). TV OS sees it as another app: remove
+  `tvos.jellyfin` from the App Store, install this one, and sign in again.
+
 ### Added
 
 - Each release publishes `tvos-package.toml`, through which TV OS's App
@@ -33,5 +41,6 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/DimMarr/tvos-jellyfin/releases/tag/v0.1.0

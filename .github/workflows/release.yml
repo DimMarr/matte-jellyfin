@@ -38,7 +38,7 @@ jobs:
             echo
             echo "From TV OS: **App Store** > Jellyfin > Install."
             echo
-            echo "By hand: unpack the archive into \`/data/apps/tvos.jellyfin/\` on the box's data partition and restart it."
+            echo "By hand: unpack the archive into \`/data/apps/dev.dimmarr.jellyfin/\` on the box's data partition and restart it."
             echo
             echo "SHA-256: \`$(cut -d' ' -f1 dist/*.tar.gz.sha256)\`"
           } >> notes.md
