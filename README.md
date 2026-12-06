@@ -27,6 +27,9 @@ chapters.
 ## Install
 
 On the box: open **Catalogue** on Home, pick **Jellyfin**, then **Install**.
+(The Catalogue comes with TV OS from
+[RichardDorian/tvos#47](https://github.com/RichardDorian/tvos/pull/47) on;
+before it, install by hand as below.)
 The Catalogue downloads the release named in TV OS, checks its SHA-256 and
 puts it on Home. **Remove** in the same place uninstalls it.
 
