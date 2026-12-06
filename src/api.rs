@@ -105,6 +105,9 @@ pub struct Item {
     /// The show an episode or a season is of.
     #[serde(deserialize_with = "or_default")]
     pub series_id: String,
+    /// The season an episode is of.
+    #[serde(deserialize_with = "or_default")]
+    pub season_id: String,
     #[serde(deserialize_with = "or_default")]
     image_tags: ImageTags,
     #[serde(deserialize_with = "or_default")]
@@ -332,9 +335,8 @@ pub fn usual_port(typed: &str) -> Option<String> {
         .then(|| if typed_scheme { format!("{scheme}://{host}:8096") } else { format!("{host}:8096") })
 }
 
-/// The episode that follows `id` in a show's list starting with it: the
-/// second, if the first is `id` (a server that ignores `startItemId` lists
-/// from the start; then it is looked for).
+/// The episode that follows `id` in a show's list that starts with it
+/// (`startItemId`): the one after it, if it is listed.
 pub fn after(episodes: &[Item], id: &str) -> Option<Item> {
     let i = episodes.iter().position(|e| e.id == id)?;
     episodes.get(i + 1).filter(|e| e.kind == Kind::Episode).cloned()
@@ -603,7 +605,7 @@ impl Api {
             return Ok(None);
         }
         let l = self.items(&format!(
-            "/Shows/{series}/Episodes?userId={}&startItemId={episode}&limit=2&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            "/Shows/{series}/Episodes?userId={}&startItemId={episode}&limit=2&isMissing=false&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
             self.user_id()
         ))?;
         Ok(after(&l.items, episode))

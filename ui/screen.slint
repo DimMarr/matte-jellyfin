@@ -130,7 +130,7 @@ component CountdownRing {
     width: 56px;
     height: 56px;
     property <float> p: max(0.001, min(0.999, root.progress));
-    animate p { duration: 1s; easing: linear; }
+    animate p { duration: 100ms; easing: linear; }
     property <angle> a: 360deg * root.p;
     Path {
         width: 100%;
