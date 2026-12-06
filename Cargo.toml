@@ -29,7 +29,7 @@ image = { version = "0.25", default-features = false, features = ["webp", "jpeg"
 tvos-app-build = { git = "https://github.com/RichardDorian/tvos", rev = "59c7afef0e742314133a43fa41dcb0ddbf4a8788" }
 
 [dev-dependencies]
-png = "0.17"
+png = "0.18"
 
 [profile.release]
 opt-level = 3
