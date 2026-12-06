@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this app are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-06
+
+First release as an app of its own, installed from TV OS's Catalogue
+(it was part of TV OS until then).
+
+### Added
+
+- Sign in to a Jellyfin server: its address (copied from a browser works
+  too), then a user from the server's list, a user name and password, or
+  Quick Connect with a code entered on a phone.
+- Several servers, each with its own user; signing out asks first.
+- Films and shows, with posters, progress and watched marks; a show's
+  seasons and episodes; the films of collections.
+- Search across films and shows.
+- Playback with TV OS's system player, which gets the title's overview and
+  chapters; where playback stopped is reported back to the server.
+- The server's *Next up* on Home's Up next row; its cards open the episode
+  (`jellyfin://item/<id>`).
+- Plain HTTP only to the home network; a refused certificate is told
+  apart from a server that doesn't answer.
+
+[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/DimMarr/tvos-jellyfin/releases/tag/v0.1.0

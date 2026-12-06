@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A problem with TV OS itself (the player, Home, Settings)
+    url: https://github.com/RichardDorian/tvos/issues
+    about: The system and the player are in the TV OS repository.

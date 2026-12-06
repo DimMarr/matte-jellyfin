@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in the Jellyfin app doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Shown in TV OS under Settings > Apps > Jellyfin.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: tvos-version
+    attributes:
+      label: TV OS version or commit
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Jellyfin server version
+      placeholder: 10.10.x
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines starting with `jellyfin:` from a development image's log (`just hw-logs` in TV OS). Remove addresses you don't want to share.
+      render: text
