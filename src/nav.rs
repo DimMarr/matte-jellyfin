@@ -41,6 +41,8 @@ pub enum Effect {
     Section(usize),
     /// OK on the search bar: type what to look for.
     Search,
+    /// OK on a library's sort bar: choose how it is sorted.
+    Sort,
     /// Back on a page or the code: close it.
     Parent,
 }
@@ -64,7 +66,8 @@ pub struct Nav {
     pub section: usize,
     /// Focus is in the section's content (else on the sections).
     pub in_content: bool,
-    /// There, on the search bar above the posters.
+    /// There, on the bar above the posters: Search's, or a library's
+    /// sort.
     pub on_bar: bool,
     /// Poster or row focused in the section.
     pub item: usize,
@@ -157,7 +160,8 @@ impl Nav {
         }
         if self.on_bar {
             return match action {
-                Action::Ok => vec![Step::Do(Effect::Search)],
+                Action::Ok if self.on_search() => vec![Step::Do(Effect::Search)],
+                Action::Ok => vec![Step::Do(Effect::Sort)],
                 Action::Back | Action::Left => {
                     (self.in_content, self.on_bar) = (false, false);
                     moved
@@ -170,7 +174,7 @@ impl Nav {
             };
         }
         let (i, columns) = (self.item, self.columns());
-        if action == Action::Up && self.on_search() && i < columns {
+        if action == Action::Up && self.section != self.account() && i < columns {
             self.on_bar = true;
             return moved;
         }
@@ -242,9 +246,9 @@ impl Nav {
         match c.place {
             Place::Library => {
                 self.item = self.item.min(c.items.saturating_sub(1));
-                if !self.on_search() {
+                if self.section == self.account() {
                     self.on_bar = false;
-                } else if c.items == 0 {
+                } else if c.items == 0 && self.on_search() {
                     // Nothing found: the bar keeps the focus.
                     self.on_bar = self.in_content;
                 }
@@ -343,6 +347,21 @@ mod tests {
         let mut j = Nav { section: 9, ..Nav::with(1) };
         j.clamp(&at(Place::Library, 0));
         assert_eq!(j.section, 2, "a library gone: the last section");
+    }
+
+    #[test]
+    fn a_library_is_sorted_from_the_bar_above_it() {
+        let c = at(Place::Library, 7);
+        let mut j = Nav { in_content: true, ..Nav::with(2) };
+        j.handle(Action::Right, &c);
+        j.handle(Action::Up, &c);
+        assert!(j.on_bar, "up from the first row");
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Sort)]);
+        j.handle(Action::Down, &c);
+        assert_eq!((j.on_bar, j.item), (false, 0));
+        let mut a = Nav { section: 3, in_content: true, ..Nav::with(2) };
+        a.handle(Action::Up, &at(Place::Library, 3));
+        assert!(!a.on_bar, "Account has no bar");
     }
 
     #[test]

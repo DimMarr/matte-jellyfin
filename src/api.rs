@@ -589,13 +589,14 @@ impl Api {
     /// The films or shows of a library, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
     // would put the collection.
-    pub fn library(&self, view: &View, start: usize) -> Result<Items, Error> {
+    pub fn library(&self, view: &View, start: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
         self.items(&format!(
-            "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&sortBy=SortName&sortOrder=Ascending\
+            "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&{}\
              &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
             self.user_id(),
             view.id,
-            view.kind.types()
+            view.kind.types(),
+            sort.query()
         ))
     }
 
@@ -836,14 +837,19 @@ mod tests {
                "TotalRecordCount":7}"#,
         );
         let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
-        let got = api.library(&films, 100).unwrap();
+        let got = api.library(&films, 100, Default::default()).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
         assert!(a.has_poster() && a.overview.is_empty());
         assert_eq!((got.items[1].kind, got.items[1].has_poster(), got.items[1].progress()), (Kind::Other, false, 0.0));
         let (line, auth, _) = rx.recv().unwrap();
-        assert!(line.contains("parentId=f1&includeItemTypes=Movie&") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
+        assert!(
+            line.contains("parentId=f1&includeItemTypes=Movie&recursive=true&sortBy=SortName&sortOrder=Ascending&")
+                && line.contains("startIndex=100")
+                && line.contains("userId=ab12"),
+            "{line}"
+        );
         assert!(!line.contains("t0k"), "the token is never in the URL");
         assert!(auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""), "{auth}");
     }
