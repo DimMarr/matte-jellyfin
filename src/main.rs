@@ -1,5 +1,5 @@
 //! Jellyfin: the films and shows of a Jellyfin server, played with the
-//! system player. A system app (decisions 0022 and 0024).
+//! system player. An installed TV OS app (TV OS decisions 0022 and 0024).
 //!
 //! `nav` moves the focus, `api` talks to the server and `session` keeps it
 //! and the access token in the app's data folder. Every request runs on a
@@ -126,7 +126,9 @@ struct Told {
 enum Typing {
     Server,
     User,
-    Password { user: String },
+    Password {
+        user: String,
+    },
     /// The name of a film or a show to find.
     Search,
 }
@@ -383,7 +385,11 @@ fn explain(e: &Error) -> String {
 fn fmt_duration(ms: u64) -> String {
     let s = ms / 1000;
     let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
 }
 
 /// No server to use at the address typed.
@@ -402,11 +408,19 @@ fn not_found(typed: &str, e: &Error) -> String {
 
 fn minutes(ms: u64) -> String {
     let m = (ms + 30_000) / 60_000;
-    if m >= 60 { format!("{} h {:02} min", m / 60, m % 60) } else { format!("{} min", m.max(1)) }
+    if m >= 60 {
+        format!("{} h {:02} min", m / 60, m % 60)
+    } else {
+        format!("{} min", m.max(1))
+    }
 }
 
 fn plural(n: u32, what: &str) -> String {
-    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
 }
 
 /// "S1 · E2 · Name" of an episode, else its name.
@@ -886,11 +900,9 @@ impl Jellyfin {
                 format!("Watching from {server} again will take a password or a code. Your other servers stay signed in."),
                 "Sign out",
             ),
-            Question::Remove => (
-                format!("Remove {server}?"),
-                "It leaves this box's list, and you are signed out of it. Nothing changes on the server itself.".into(),
-                "Remove",
-            ),
+            Question::Remove => {
+                (format!("Remove {server}?"), "It leaves this box's list, and you are signed out of it. Nothing changes on the server itself.".into(), "Remove")
+            }
         }
     }
 
@@ -991,11 +1003,9 @@ impl Jellyfin {
                 match r {
                     Ok(u) => j.signed_in(u),
                     // Typed again at once, unless the viewer has gone elsewhere.
-                    Err(Error::Status(401)) if j.visible => j.type_text(
-                        Typing::Password { user },
-                        String::new(),
-                        "Wrong user name or password. Try again, or press Back to change the name.",
-                    ),
+                    Err(Error::Status(401)) if j.visible => {
+                        j.type_text(Typing::Password { user }, String::new(), "Wrong user name or password. Try again, or press Back to change the name.")
+                    }
                     Err(Error::Status(401)) => j.error = Some("Wrong user name or password.".into()),
                     Err(e) => j.error = Some(explain(&e)),
                 }
@@ -1131,13 +1141,7 @@ impl Jellyfin {
 
     /// The rows of the setup, what to do next first.
     fn setup_rows(&self) -> Vec<Row> {
-        let row = |label: &str, description: &str, icon, open| Row {
-            label: label.into(),
-            description: description.into(),
-            icon,
-            open,
-            ..Default::default()
-        };
+        let row = |label: &str, description: &str, icon, open| Row { label: label.into(), description: description.into(), icon, open, ..Default::default() };
         match self.over.last() {
             Some(Over::Code(_)) => return vec![row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Ask(q)) => {
@@ -1181,11 +1185,7 @@ impl Jellyfin {
         if self.users_failed {
             rows.push(row("Try again", "", "restart", Open::Retry));
         }
-        rows.extend(
-            self.users
-                .iter()
-                .map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone()))),
-        );
+        rows.extend(self.users.iter().map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone()))));
         if self.codes {
             rows.push(row("Use your phone", "A code to enter in Jellyfin there; nothing to type here", "phone", Open::Code));
         }
@@ -1203,21 +1203,14 @@ impl Jellyfin {
             Place::Library => {
                 let user = self.session.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
                 let server = self.session.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
-                vec![
-                    row("Servers", server, "ethernet"),
-                    row("Sign out", user, "accessibility"),
-                    row("Remove this server", "", "info"),
-                ]
+                vec![row("Servers", server, "ethernet"), row("Sign out", user, "accessibility"), row("Remove this server", "", "info")]
             }
             Place::Page => {
                 let Some(p) = self.pages.last() else { return vec![] };
                 if p.playable() {
                     let at = p.item.resume_ms();
                     return if at > 0 {
-                        vec![
-                            row(&format!("Resume from {}", fmt_duration(at)), "", "play"),
-                            row("Play from the beginning", "", "restart"),
-                        ]
+                        vec![row(&format!("Resume from {}", fmt_duration(at)), "", "play"), row("Play from the beginning", "", "restart")]
                     } else {
                         vec![row("Play", "", "play")]
                     };
@@ -1411,14 +1404,7 @@ impl Jellyfin {
         };
         // The token goes in the headers: the URL is logged and shown.
         self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters });
-        self.playing = Some(Playing {
-            api,
-            id: item.id,
-            url,
-            session: session::device_id(),
-            started: false,
-            resume_ms: (at_ms > 0).then_some(at_ms),
-        });
+        self.playing = Some(Playing { api, id: item.id, url, session: session::device_id(), started: false, resume_ms: (at_ms > 0).then_some(at_ms) });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -1508,13 +1494,7 @@ impl Jellyfin {
     fn item_changed(&mut self, item: Item) {
         // The show and season it is of have one more or less to watch.
         let above: Vec<String> = match item.kind {
-            Kind::Episode => self
-                .pages
-                .iter()
-                .map(|p| &p.item)
-                .filter(|i| matches!(i.kind, Kind::Series | Kind::Season))
-                .map(|i| i.id.clone())
-                .collect(),
+            Kind::Episode => self.pages.iter().map(|p| &p.item).filter(|i| matches!(i.kind, Kind::Series | Kind::Season)).map(|i| i.id.clone()).collect(),
             _ => vec![],
         };
         for id in above {

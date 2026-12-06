@@ -100,7 +100,11 @@ impl Nav {
     }
 
     fn columns(&self) -> usize {
-        if self.section == SECTION_ACCOUNT { 1 } else { COLUMNS }
+        if self.section == SECTION_ACCOUNT {
+            1
+        } else {
+            COLUMNS
+        }
     }
 
     fn library(&mut self, action: Action, n: usize) -> Vec<Step> {
@@ -121,7 +125,11 @@ impl Nav {
                 Action::Right | Action::Ok if self.section == SECTION_SEARCH => {
                     (self.in_content, self.on_bar) = (true, true);
                     // OK goes straight to typing.
-                    if action == Action::Ok { vec![Step::Do(Effect::Search)] } else { moved }
+                    if action == Action::Ok {
+                        vec![Step::Do(Effect::Search)]
+                    } else {
+                        moved
+                    }
                 }
                 Action::Right | Action::Ok if n > 0 => {
                     self.in_content = true;

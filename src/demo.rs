@@ -81,8 +81,18 @@ const HOUR: u64 = 36_000_000_000;
 
 fn films() -> Vec<Item> {
     let names = [
-        "Arrival", "Blade Runner 2049", "Coco", "Dune", "Everything Everywhere All at Once", "Fargo", "Gravity", "Her",
-        "Inception", "Jaws", "Knives Out", "Lady Bird",
+        "Arrival",
+        "Blade Runner 2049",
+        "Coco",
+        "Dune",
+        "Everything Everywhere All at Once",
+        "Fargo",
+        "Gravity",
+        "Her",
+        "Inception",
+        "Jaws",
+        "Knives Out",
+        "Lady Bird",
     ];
     names
         .iter()

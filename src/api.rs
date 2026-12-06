@@ -344,11 +344,8 @@ impl Api {
     }
 
     pub fn headers(&self) -> Headers {
-        let mut v = format!(
-            "MediaBrowser Client=\"TV OS\", Device=\"TV OS\", DeviceId=\"{}\", Version=\"{}\"",
-            quoted(&self.device_id),
-            env!("CARGO_PKG_VERSION")
-        );
+        let mut v =
+            format!("MediaBrowser Client=\"TV OS\", Device=\"TV OS\", DeviceId=\"{}\", Version=\"{}\"", quoted(&self.device_id), env!("CARGO_PKG_VERSION"));
         if let Some(u) = &self.user {
             v.push_str(&format!(", Token=\"{}\"", quoted(&u.token)));
         }
@@ -412,7 +409,11 @@ impl Api {
     pub fn quick_connect(&self) -> Result<QuickConnect, Error> {
         let q: QuickConnect = parse(&self.post("/QuickConnect/Initiate", &serde_json::json!({}))?)?;
         let ok = |s: &str, max| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric());
-        if ok(&q.code, 12) && ok(&q.secret, 256) { Ok(q) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+        if ok(&q.code, 12) && ok(&q.secret, 256) {
+            Ok(q)
+        } else {
+            Err(Error::Network("the server's answer makes no sense".into()))
+        }
     }
 
     /// Whether the code was entered by a signed-in user.
@@ -501,10 +502,7 @@ impl Api {
     /// The next episode of each show being watched (Jellyfin's Next up):
     /// the one left in the middle, else the one after the last watched.
     pub fn next_up(&self, limit: usize) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
-            self.user_id()
-        ))
+        self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1", self.user_id()))
     }
 
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
@@ -512,16 +510,17 @@ impl Api {
     }
 
     pub fn episodes(&self, series: &str, season: &str) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}",
-            self.user_id()
-        ))
+        self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }
 
     /// One item as it is now (its position changes as it is watched).
     pub fn item(&self, id: &str) -> Result<Item, Error> {
         let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
-        if is_id(&i.id) { Ok(i) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+        if is_id(&i.id) {
+            Ok(i)
+        } else {
+            Err(Error::Network("the server's answer makes no sense".into()))
+        }
     }
 
     /// Genres, people and chapters of one item, for the player.
