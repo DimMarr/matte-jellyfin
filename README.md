@@ -65,6 +65,14 @@ Restart the box: Jellyfin is on Home.
     <td align="center">A film's page</td>
     <td align="center">Search films and shows</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/up-next.png" alt="Up next: the next episode's still, name and overview, Starts in 10 s, Play now and Cancel"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center">The next episode, counted down</td>
+    <td></td>
+  </tr>
 </table>
 
 - **Signing in**: the server's address (one copied from a browser works),
@@ -74,7 +82,9 @@ Restart the box: Jellyfin is on Home.
   with posters, progress bars and watched marks. Search across all of them.
 - **Playing**: direct play with the system player, which gets the title's
   overview and chapters. Where you stopped goes back to the server, so
-  Jellyfin on your phone picks up there.
+  Jellyfin on your phone picks up there. When an episode ends, the next
+  one (into the next season too) starts after a 10-second countdown you
+  can cancel.
 - **Home**: the server's *Next up* shows on Home's Up next row, and its
   cards start the episode.
 

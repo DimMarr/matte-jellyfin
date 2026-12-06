@@ -55,6 +55,16 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 _ => episodes(&p.item.name),
             };
         }
+        // An episode played to the end: the next one, counted down.
+        "next-demo" => {
+            let mut next = episodes("Severance").remove(3);
+            next.overview = "Mark leads the team through a new file while Helly looks for a way out, and Irving finds a painting he has never seen.".into();
+            j.load_still(&next);
+            j.up_next("e003".into(), next);
+            if let Some(crate::Over::Next(n)) = j.over.last_mut() {
+                n.still = Some(still());
+            }
+        }
         _ => return false,
     }
     true
@@ -156,6 +166,7 @@ fn episodes(series: &str) -> Vec<Item> {
                 "Name": format!("Episode {n}"),
                 "Type": "Episode",
                 "SeriesName": series,
+                "SeriesId": "5e",
                 "IndexNumber": n,
                 "ParentIndexNumber": 2,
                 "RunTimeTicks": HOUR / 2,
@@ -163,6 +174,17 @@ fn episodes(series: &str) -> Vec<Item> {
             }))
         })
         .collect()
+}
+
+/// An episode's still: a 16:9 gradient.
+fn still() -> slint::Image {
+    let (w, h) = crate::STILL;
+    let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
+        *p = Rgb8Pixel { r: (30.0 + 60.0 * x) as u8, g: (60.0 + 50.0 * (1.0 - y)) as u8, b: (90.0 + 80.0 * y) as u8 };
+    }
+    slint::Image::from_rgb8(b)
 }
 
 /// A poster: a gradient of its own colour.

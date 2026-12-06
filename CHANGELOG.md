@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- When an episode plays to the end, the next one (the next season's
+  first after a season's last) starts after a 10-second countdown that
+  shows what it is: *Play now* starts it at once, *Cancel* or Back stays
+  on the page. Nothing starts after a show's last episode. With Reduce
+  motion on, the countdown is only the number.
+
 ### Fixed
 
 - A title that can't be played says why, naming its audio or video

@@ -36,6 +36,11 @@ export component JellyfinWindow inherits Window {
     in property <string> code;
     in property <int> step;
     in property <image> logo;
+    in property <bool> up-next;
+    in property <int> countdown;
+    in property <float> countdown-progress;
+    in property <bool> has-still;
+    in property <image> still;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -68,5 +73,10 @@ export component JellyfinWindow inherits Window {
         code: root.code;
         step: root.step;
         logo: root.logo;
+        up-next: root.up-next;
+        countdown: root.countdown;
+        countdown-progress: root.countdown-progress;
+        has-still: root.has-still;
+        still: root.still;
     }
 }

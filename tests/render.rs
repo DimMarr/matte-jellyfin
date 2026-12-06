@@ -80,3 +80,19 @@ fn a_film_plays_with_the_token_in_the_headers_only() {
     assert!(play.contains(r#""headers":[["Authorization","…"]]"#), "{play}");
     assert!(!log.contains("Token="), "the token is never logged");
 }
+
+#[test]
+fn the_next_episode_is_counted_down_and_can_be_cancelled() {
+    // Play now has the focus: OK plays it, from the start.
+    let (p, log) = render("next-now", "library-demo next-demo ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains("/Videos/e004/stream") && play.contains(r#""start_ms":0"#), "{play}");
+    assert_ne!(pixel(&p, 1500, 620), FOCUS, "the countdown is gone");
+    // Back, or Cancel: nothing plays.
+    for no in ["back", "down ok"] {
+        let (_, log) = render("next-cancel", &format!("library-demo next-demo {no}"));
+        assert!(!log.contains(r#""type":"play""#), "{no}: {log}");
+    }
+    let (p, _) = render("next", "library-demo next-demo");
+    assert_eq!(pixel(&p, 1500, 620), FOCUS, "Play now is focused");
+}
