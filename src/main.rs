@@ -153,7 +153,7 @@ enum Over {
     Ask(Question),
     Code(Code),
     /// The next episode, about to start.
-    Next(UpNext),
+    Next(Box<UpNext>),
 }
 
 /// The episode after the one that just ended, starting by itself unless
@@ -1536,7 +1536,7 @@ impl Jellyfin {
         }
         log::info!("jellyfin: next episode {} in {} s", next.id, COUNTDOWN.as_secs());
         self.load_still(&next);
-        self.open_over(Over::Next(UpNext { after, item: next, ends: Instant::now() + COUNTDOWN, still: None }));
+        self.open_over(Over::Next(Box::new(UpNext { after, item: next, ends: Instant::now() + COUNTDOWN, still: None })));
         self.ticker.start(slint::TimerMode::Repeated, Duration::from_secs(1), || with(|j| j.tick()));
     }
 
