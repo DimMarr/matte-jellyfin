@@ -1,13 +1,15 @@
 #!/bin/sh
-# Build the release package TV OS installs (its Catalogue app unpacks it
-# into /data/apps/<id>): a tar.gz holding, at its root,
+# Build the release package TV OS installs (its App Store unpacks it into
+# /data/apps/<id>): a tar.gz holding, at its root,
 #
 #   app.toml             the manifest (exec = "bin/tvos-jellyfin")
 #   bin/tvos-jellyfin    the program, for x86-64 glibc
 #   jellyfin-tile.png    Home's tile
 #   LICENSE
 #
-# and its SHA-256 next to it. Usage: tools/package.sh [target-triple]
+# its SHA-256 next to it, and tvos-package.toml: what the App Store reads
+# in the latest release to find the package for its architecture (TV OS's
+# docs/apps/package.md). Usage: tools/package.sh [target-triple]
 set -eu
 cd "$(dirname "$0")/.."
 target=${1:-x86_64-unknown-linux-gnu}
@@ -37,5 +39,20 @@ mkdir -p dist
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
     -C "$stage" -cf - app.toml bin jellyfin-tile.png LICENSE | gzip -n -9 > "dist/$name.tar.gz"
 (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+arch=${target%%-*}
+id=$(sed -n 's/^id = "\(.*\)"$/\1/p' app.toml)
+cat > dist/tvos-package.toml <<PACKAGE
+# The package of this release, for TV OS's App Store (docs/apps/package.md).
+format = 1
+id = "$id"
+version = "$version"
+
+[[packages]]
+arch = "$arch"
+file = "$name.tar.gz"
+size = $(stat -c %s "dist/$name.tar.gz")
+sha256 = "$(cut -d' ' -f1 "dist/$name.tar.gz.sha256")"
+PACKAGE
 echo "dist/$name.tar.gz"
-cat "dist/$name.tar.gz.sha256"
+cat dist/tvos-package.toml

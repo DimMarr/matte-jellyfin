@@ -1,9 +1,9 @@
 # Jellyfin, an installed TV OS app (docs/apps/manifest.md in TV OS): the
 # films and shows of a Jellyfin server. The release package puts this file
 # next to bin/ and the tile's picture.
-id = "tvos.jellyfin"
+id = "dev.dimmarr.jellyfin"
 name = "Jellyfin"
-version = "0.1.0"
+version = "0.2.0"
 exec = "bin/tvos-jellyfin"
 color = "#6B4FC8"
 mono = "Je"

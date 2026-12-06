@@ -37,9 +37,8 @@ To run it inside TV OS on a PC, see *Run it on a PC* in the README.
 2. Set the same version in `Cargo.toml` and `app.toml` (`tools/version.sh`
    checks they agree), commit `chore(release): vX.Y.Z`.
 3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the package
-   and publishes it with its SHA-256.
-4. In TV OS, update the app's entry in `policy/catalog.toml` (version, URL,
-   SHA-256, size) so the Catalogue offers it.
+   and publishes it with its SHA-256 and `tvos-package.toml`. That is all:
+   the App Store reads the latest release, so boxes see the update.
 
 ## Updating the TV OS SDK
 
