@@ -1454,7 +1454,10 @@ impl Jellyfin {
                     let why = playing::why_not_played(&p.item, e, &p.streams);
                     let last = p.last_ms;
                     self.tell(Report::Stopped, last, true);
-                    self.app.flash(why, Tone::Warning);
+                    // The shell has shown the player's error already.
+                    if let Some(why) = why {
+                        self.app.flash(why, Tone::Warning);
+                    }
                 }
                 None => self.tell(Report::Stopped, r.position_ms, true),
             }

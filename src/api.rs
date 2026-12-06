@@ -150,20 +150,24 @@ pub struct MediaStream {
     /// FFmpeg's name: "hevc", "dts", "subrip".
     #[serde(deserialize_with = "or_default")]
     pub codec: String,
-    /// A finer name when there is one: "DTS-HD MA", "Main 10".
+    /// A finer name when there is one: "DTS-HD MA", "Main 10", "LC".
     #[serde(deserialize_with = "or_default")]
     pub profile: String,
+    /// The one the player picks first among its kind.
+    pub is_default: bool,
 }
 
 impl MediaStream {
-    /// What a viewer would call its format: "DTS-HD MA", "TRUEHD", "AV1".
+    /// What a viewer would call its format: "DTS-HD MA", "TRUEHD", "AAC".
+    /// The profile only when it names the codec too ("DTS-HD MA" for dts,
+    /// never "LC" for aac or "Main 10" for hevc).
     pub fn format(&self) -> String {
-        let p = self.profile.trim();
-        // A video profile ("Main 10") says nothing without its codec.
-        if self.kind == "Audio" && !p.is_empty() {
-            p.to_string()
+        let codec = self.codec.trim().to_ascii_uppercase();
+        let profile = self.profile.trim();
+        if !codec.is_empty() && profile.to_ascii_uppercase().contains(&codec) {
+            profile.to_string()
         } else {
-            self.codec.trim().to_ascii_uppercase()
+            codec
         }
     }
 }
