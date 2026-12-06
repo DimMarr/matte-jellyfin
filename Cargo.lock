@@ -4121,6 +4121,7 @@ dependencies = [
 name = "tvos-jellyfin"
 version = "0.1.0"
 dependencies = [
+ "fontique",
  "image",
  "log",
  "png 0.17.16",

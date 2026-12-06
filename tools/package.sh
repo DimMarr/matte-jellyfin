@@ -16,6 +16,15 @@ name="tvos-jellyfin-$version-$(echo "$target" | sed 's/-unknown//')"
 
 cargo build --release --locked --target "$target"
 
+# The box has glibc and libgcc_s, nothing more (no fontconfig, no OpenSSL):
+# refuse a program that needs another shared library.
+bin="target/$target/release/tvos-jellyfin"
+extra=$(objdump -p "$bin" | awk '/NEEDED/ { print $2 }' | grep -Ev '^(libc|libm|libgcc_s|ld-linux-x86-64)\.so' || true)
+if [ -n "$extra" ]; then
+    echo "$bin needs libraries TV OS doesn't ship: $extra" >&2
+    exit 1
+fi
+
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 install -D -m 0644 app.toml "$stage/app.toml"

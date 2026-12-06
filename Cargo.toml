@@ -3,7 +3,7 @@ name = "tvos-jellyfin"
 description = "Jellyfin for TV OS: a Jellyfin server's films and shows, played with the system player"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.95"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/DimMarr/tvos-jellyfin"
 readme = "README.md"
@@ -21,6 +21,10 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+# Not used directly: loads fontconfig at run time in Slint's font stack
+# instead of linking it. TV OS ships no fontconfig (the UI's fonts are
+# compiled in), so a link-time dependency would keep the app from starting.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 # Posters are fetched and decoded by the app, as the shell does Home's
 # pictures.
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
