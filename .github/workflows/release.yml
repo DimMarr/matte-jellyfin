@@ -27,6 +27,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           awk -v v="$version" '
             /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            /^\[[^]]+\]: / { if (found) exit }
             found { print }
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
