@@ -90,7 +90,20 @@ struct Page {
     loading: bool,
     error: Option<String>,
     /// A show's: the episode its first button plays, once the server said.
-    next: Option<Target>,
+    next: Next,
+}
+
+/// What a show's first button plays, as far as the server said.
+#[derive(Clone, Default)]
+#[allow(clippy::large_enum_variant)]
+enum Next {
+    #[default]
+    Loading,
+    Known(Target),
+    /// The show has no episode to play.
+    Nothing,
+    /// It couldn't be asked: OK asks again.
+    Failed,
 }
 
 /// The episode a show or a season plays from its page.
@@ -107,6 +120,8 @@ struct Target {
 enum Act {
     /// Not known yet.
     Nothing,
+    /// Ask the server again what a show's first button plays.
+    RetryTarget,
     Play(Item, u64),
     /// Mark it watched (true) or unwatched.
     Mark(bool),
@@ -121,19 +136,36 @@ impl Page {
     }
 
     /// The episode a show's or season's first button plays.
-    fn target(&self) -> Option<Target> {
+    fn target(&self) -> Next {
         match self.item.kind {
             Kind::Series => self.next.clone(),
+            Kind::Season if self.loading && self.children.is_empty() => Next::Loading,
             Kind::Season => {
-                let first = self.children.iter().find(|e| e.kind == Kind::Episode)?;
-                Some(match self.children.iter().find(|e| e.kind == Kind::Episode && !e.played()) {
-                    Some(e) => Target { item: e.clone(), again: false },
-                    None => Target { item: first.clone(), again: true },
-                })
+                let episodes: Vec<&Item> = self.children.iter().filter(|e| e.kind == Kind::Episode).collect();
+                match pick(&episodes) {
+                    Some(t) => Next::Known(t),
+                    None => Next::Nothing,
+                }
             }
-            _ => None,
+            _ => Next::Nothing,
         }
     }
+}
+
+/// The episode of a season to watch, as the server's Next up picks it for a
+/// show: the one in progress, else the first not seen after the last seen,
+/// else the first not seen, else the first again.
+fn pick(episodes: &[&Item]) -> Option<Target> {
+    let known = |e: &&Item| Target { item: (*e).clone(), again: false };
+    if let Some(e) = episodes.iter().find(|e| !e.played() && e.resume_ms() > 0) {
+        return Some(known(e));
+    }
+    let last_seen = episodes.iter().rposition(|e| e.played());
+    let after = last_seen.and_then(|i| episodes[i + 1..].iter().find(|e| !e.played()));
+    if let Some(e) = after.or_else(|| episodes.iter().find(|e| !e.played())) {
+        return Some(known(e));
+    }
+    episodes.first().map(|e| Target { item: (*e).clone(), again: true })
 }
 
 /// "S2 · E5", or "E5" within a season.
@@ -331,6 +363,8 @@ struct Jellyfin {
     /// On screen: not under the player or the system keyboard.
     visible: bool,
     playing: Option<Playing>,
+    /// Marks are being sent: another waits.
+    marking: bool,
     /// A title was chosen and its details are on their way: a second OK
     /// doesn't start it twice.
     starting: bool,
@@ -426,6 +460,7 @@ fn main() {
         visible: true,
         playing: None,
         starting: false,
+        marking: false,
         tell: None,
         ticker: slint::Timer::default(),
         m_tiles,
@@ -1027,7 +1062,11 @@ impl Jellyfin {
                         "Mark as watched",
                     )
                 } else {
-                    (format!("Mark {what} as unwatched?"), "Every episode is marked unwatched, as if it was never seen.".into(), "Mark as unwatched")
+                    (
+                        format!("Mark {what} as unwatched?"),
+                        "Every episode is marked unwatched, and where you stopped in them is forgotten.".into(),
+                        "Mark as unwatched",
+                    )
                 }
             }
         }
@@ -1363,27 +1402,40 @@ impl Jellyfin {
             }
         } else if matches!(p.item.kind, Kind::Series | Kind::Season) {
             let season = p.item.kind == Kind::Series;
-            rows.push(match p.target() {
-                Some(Target { item, again: true }) => {
+            match p.target() {
+                Next::Known(Target { item, again: true }) => {
                     let d = format!("{} · {}", episode_number(&item, season), item.name);
-                    (row("Play again", "", &d, "restart"), Act::Play(item, 0))
+                    rows.push((row("Play again", "", &d, "restart"), Act::Play(item, 0)));
                 }
-                Some(Target { item, .. }) if item.resume_ms() > 0 => {
+                Next::Known(Target { item, .. }) if item.resume_ms() > 0 => {
                     let left = item.runtime_ms().map(|t| format!("{} · {} left", item.name, minutes(t.saturating_sub(item.resume_ms()))));
                     let at = item.resume_ms();
-                    (row(&format!("Resume {}", episode_number(&item, season)), "", &left.unwrap_or_else(|| item.name.clone()), "play"), Act::Play(item, at))
+                    let label = format!("Resume {}", episode_number(&item, season));
+                    rows.push((row(&label, "", &left.unwrap_or_else(|| item.name.clone()), "play"), Act::Play(item, at)));
                 }
-                Some(Target { item, .. }) => (row(&format!("Play {}", episode_number(&item, season)), "", &item.name, "play"), Act::Play(item, 0)),
+                Next::Known(Target { item, .. }) => {
+                    rows.push((row(&format!("Play {}", episode_number(&item, season)), "", &item.name, "play"), Act::Play(item, 0)))
+                }
                 // Still loading: the row is kept, so that focus doesn't jump.
-                None => (row("Play", "", "", "play"), Act::Nothing),
-            });
+                Next::Loading => rows.push((row("Play", "", "", "play"), Act::Nothing)),
+                Next::Failed => rows.push((row("Play", "", "Couldn't ask the server what's next: OK to try again", "restart"), Act::RetryTarget)),
+                Next::Nothing => {}
+            }
         }
-        if matches!(p.item.kind, Kind::Movie | Kind::Episode | Kind::Series | Kind::Season) {
-            let all = if p.item.kind == Kind::Season || p.item.kind == Kind::Series { "Every episode" } else { "" };
+        if matches!(p.item.kind, Kind::Movie | Kind::Episode) {
             rows.push(match p.item.played() {
-                true => (row("Mark as unwatched", "", all, "restart"), Act::Mark(false)),
-                false => (row("Mark as watched", "", all, "check"), Act::Mark(true)),
+                true => (row("Mark as unwatched", "", "", "restart"), Act::Mark(false)),
+                false => (row("Mark as watched", "", "", "check"), Act::Mark(true)),
             });
+        } else if matches!(p.item.kind, Kind::Series | Kind::Season) {
+            // Partly seen: both ways.
+            let seen = p.item.started() || p.children.iter().any(Item::started);
+            if !p.item.played() {
+                rows.push((row("Mark as watched", "", "Every episode", "check"), Act::Mark(true)));
+            }
+            if seen {
+                rows.push((row("Mark as unwatched", "", "Every episode", "restart"), Act::Mark(false)));
+            }
         }
         if p.playable() {
             return rows;
@@ -1493,7 +1545,7 @@ impl Jellyfin {
     fn open(&mut self, item: Item, series: String) {
         let loading = matches!(item.kind, Kind::Series | Kind::Season);
         let show = item.kind == Kind::Series;
-        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: None });
+        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading });
         self.nav.push();
         self.scroll = 0.0;
         if loading {
@@ -1539,6 +1591,7 @@ impl Jellyfin {
         let series = if p.item.kind == Kind::Series { p.item.id.clone() } else { p.series.clone() };
         match act {
             Act::Nothing => {}
+            Act::RetryTarget => self.load_targets(),
             Act::Play(item, at) => self.play(item, at),
             Act::Retry => self.load_children(),
             // A show or a season: every episode of it, asked first.
@@ -1561,6 +1614,10 @@ impl Jellyfin {
     /// Mark `item` watched or unwatched on the server, then show what it
     /// says now.
     fn mark(&mut self, item: Item, watched: bool) {
+        if self.marking {
+            return self.app.flash("Still marking the last one", Tone::Info);
+        }
+        self.marking = true;
         let (id, kind) = (item.id.clone(), item.kind);
         let series = if kind == Kind::Season { item.series_id.clone() } else { id.clone() };
         self.ask(
@@ -1579,12 +1636,14 @@ impl Jellyfin {
                     _ => api.mark_unplayed(&id),
                 }
             },
-            move |j, r| match r {
-                Ok(()) => {
-                    j.app.flash(if watched { "Marked as watched" } else { "Marked as unwatched" }, Tone::Success);
-                    j.refresh_pages();
+            move |j, r| {
+                j.marking = false;
+                match r {
+                    Ok(()) => j.app.flash(if watched { "Marked as watched" } else { "Marked as unwatched" }, Tone::Success),
+                    Err(e) => j.app.flash(explain(&e), Tone::Warning),
                 }
-                Err(e) => j.app.flash(explain(&e), Tone::Warning),
+                // Part of it may have been done.
+                j.refresh_pages();
             },
         );
     }
@@ -1614,18 +1673,32 @@ impl Jellyfin {
         let shows: Vec<String> = self.pages.iter().filter(|p| p.item.kind == Kind::Series).map(|p| p.item.id.clone()).collect();
         for id in shows {
             let of = id.clone();
+            let all_seen = self.pages.iter().find(|p| p.item.id == id).is_some_and(|p| p.item.played());
             self.ask(
-                move |api| match api.show_next_up(&id)? {
-                    Some(e) => Ok(Some(Target { item: e, again: false })),
-                    None => Ok(api.first_episode(&id)?.map(|e| Target { item: e, again: true })),
-                },
-                move |j, r| match r {
-                    Ok(t) => {
-                        for p in j.pages.iter_mut().filter(|p| p.item.id == of) {
-                            p.next = t.clone();
+                move |api| {
+                    if let Some(e) = api.show_next_up(&id)? {
+                        return Ok(Next::Known(Target { item: e, again: false }));
+                    }
+                    // Next up is empty after the last episode seen, even if
+                    // others before it weren't: those come first.
+                    if !all_seen {
+                        if let Some(e) = api.first_episode(&id, true)? {
+                            return Ok(Next::Known(Target { item: e, again: false }));
                         }
                     }
-                    Err(e) => log::warn!("jellyfin: where to pick the show up: {}", explain(&e)),
+                    Ok(match api.first_episode(&id, false)? {
+                        Some(e) => Next::Known(Target { item: e, again: true }),
+                        None => Next::Nothing,
+                    })
+                },
+                move |j, r| {
+                    let next = r.unwrap_or_else(|e| {
+                        log::warn!("jellyfin: where to pick the show up: {}", explain(&e));
+                        Next::Failed
+                    });
+                    for p in j.pages.iter_mut().filter(|p| p.item.id == of) {
+                        p.next = next.clone();
+                    }
                 },
             );
         }
@@ -2198,6 +2271,25 @@ mod tests {
         assert_eq!(full_name(&e), "S1 · E2 · Pilot");
         e.kind = Kind::Movie;
         assert_eq!(full_name(&e), "Pilot");
+    }
+
+    #[test]
+    fn a_season_plays_what_the_server_would_pick() {
+        let e = |id: &str, played: bool, at: u64| -> Item {
+            serde_json::from_value(serde_json::json!({"Id": id, "Type": "Episode", "UserData": {"Played": played, "PlaybackPositionTicks": at}})).unwrap()
+        };
+        let id = |v: &[Item]| {
+            let refs: Vec<&Item> = v.iter().collect();
+            pick(&refs).map(|t| (t.item.id, t.again))
+        };
+        // Started beats everything: E1 skipped, E3 half seen.
+        assert_eq!(id(&[e("1", false, 0), e("2", true, 0), e("3", false, 9)]), Some(("3".into(), false)));
+        // After the last one seen, not the skipped first.
+        assert_eq!(id(&[e("1", false, 0), e("2", true, 0), e("3", false, 0)]), Some(("3".into(), false)));
+        // The finale seen, earlier ones not: the first not seen.
+        assert_eq!(id(&[e("1", false, 0), e("2", true, 0)]), Some(("1".into(), false)));
+        assert_eq!(id(&[e("1", true, 0), e("2", true, 0)]), Some(("1".into(), true)), "all seen: again");
+        assert_eq!(id(&[]), None);
     }
 
     #[test]

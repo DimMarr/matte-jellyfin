@@ -126,6 +126,8 @@ struct UserData {
     playback_position_ticks: u64,
     played: bool,
     unplayed_item_count: Option<u32>,
+    /// A show's or season's: how much of it was seen.
+    played_percentage: Option<f64>,
 }
 
 /// What the player's About and Chapters show of an item, beyond what
@@ -214,6 +216,12 @@ impl Item {
 
     pub fn played(&self) -> bool {
         self.user_data.played
+    }
+
+    /// Seen, at least in part: a film or episode started, a show or season
+    /// with an episode seen.
+    pub fn started(&self) -> bool {
+        self.played() || self.resume_ms() > 0 || self.user_data.played_percentage.is_some_and(|p| p > 0.0)
     }
 
     /// Episodes not seen yet (series and seasons).
@@ -564,9 +572,15 @@ impl Api {
         Ok(l.items.into_iter().next())
     }
 
-    /// The show's first episode, specials left out: where it plays again.
-    pub fn first_episode(&self, series: &str) -> Result<Option<Item>, Error> {
-        let l = self.items(&format!("/Shows/{series}/Episodes?userId={}&fields=Overview&limit=50", self.user_id()))?;
+    /// The show's first episode not watched (`unwatched`) or first of all,
+    /// specials and missing ones left out.
+    pub fn first_episode(&self, series: &str, unwatched: bool) -> Result<Option<Item>, Error> {
+        let played = if unwatched { "&isPlayed=false" } else { "" };
+        let l = self.items(&format!(
+            "/Items?userId={}&parentId={series}&recursive=true&includeItemTypes=Episode&isMissing=false{played}\
+             &sortBy=ParentIndexNumber,IndexNumber&sortOrder=Ascending&limit=50&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))?;
         let first = l.items.iter().find(|e| e.parent_index_number != Some(0)).or(l.items.first());
         Ok(first.cloned())
     }
@@ -586,7 +600,7 @@ impl Api {
     /// own way is a DELETE, which the HTTP client doesn't make: a show or
     /// a season is done an episode at a time.)
     pub fn mark_unplayed(&self, id: &str) -> Result<(), Error> {
-        let body = serde_json::json!({ "Played": false, "PlaybackPositionTicks": 0 });
+        let body = serde_json::json!({ "Played": false, "PlaybackPositionTicks": 0, "PlayCount": 0 });
         self.post(&format!("/UserItems/{id}/UserData?userId={}", self.user_id()), &body).map(|_| ())
     }
 

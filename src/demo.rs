@@ -58,7 +58,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             // The show is picked up where it was left: S2 · E2, halfway.
             if p.item.kind == crate::api::Kind::Series {
                 let e = episodes(&show).remove(1);
-                p.next = Some(crate::Target { item: e, again: false });
+                p.next = crate::Next::Known(crate::Target { item: e, again: false });
             }
         }
         // An episode played to the end: the next one, counted down.
