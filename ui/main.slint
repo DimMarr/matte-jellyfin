@@ -18,6 +18,7 @@ export component JellyfinWindow inherits Window {
     in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
     in property <[NavEntry]> sections;
     in property <int> section;
+    in property <int> section-kind; // 0 a library, 1 search, 2 account
     in property <bool> in-content;
     in property <bool> on-bar;
     in property <string> query;
@@ -55,6 +56,7 @@ export component JellyfinWindow inherits Window {
         place: root.place;
         sections: root.sections;
         section: root.section;
+        section-kind: root.section-kind;
         in-content: root.in-content;
         on-bar: root.on-bar;
         query: root.query;

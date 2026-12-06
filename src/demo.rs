@@ -3,7 +3,7 @@
 //! steps the SDK hands over (`App::on_script_step`). Never a real server:
 //! headless runs make no request (`Jellyfin::ask`).
 
-use crate::api::{Account, Item, PublicUser, Server, User};
+use crate::api::{Account, Item, PublicUser, Server, User, View, ViewKind};
 use crate::{Jellyfin, Library};
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 
@@ -30,7 +30,13 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
             let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
             j.session.others = vec![Account { server: other, user: None }];
-            j.libraries = [Default::default(), library(films()), library(shows())];
+            let views = vec![
+                View { id: "v1".into(), name: "Films".into(), kind: ViewKind::Films },
+                View { id: "v2".into(), name: "Shows".into(), kind: ViewKind::Shows },
+            ];
+            j.set_views(views);
+            j.libraries[0] = library(films());
+            j.libraries[1] = library(shows());
             for (n, i) in j.libraries.iter().flat_map(|l| l.items.iter()).enumerate() {
                 if i.has_poster() {
                     j.posters.insert(i.id.clone(), Some(poster(n)));
@@ -44,7 +50,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             let found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
             j.query = "e".into();
             j.searches += 1;
-            j.libraries[crate::SECTION_SEARCH] = library(found);
+            let i = j.nav.search();
+            j.libraries[i] = library(found);
         }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {

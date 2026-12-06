@@ -55,20 +55,20 @@ fn the_library_is_a_grid_of_posters() {
 fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
     // Account > Sign out: Cancel is focused.
     for no in ["ok", "back"] {
-        let (_, log) = render("sign-out-no", &format!("library-demo down down right down ok {no}"));
+        let (_, log) = render("sign-out-no", &format!("library-demo down down down right down ok {no}"));
         assert!(!log.contains("Signed out"), "{no}: {log}");
     }
-    let (_, log) = render("sign-out-yes", "library-demo down down right down ok down ok");
+    let (_, log) = render("sign-out-yes", "library-demo down down down right down ok down ok");
     assert!(log.contains("Signed out of Jellyfin"), "{log}");
 }
 
 #[test]
-fn search_is_above_the_films_and_finds_films_and_shows() {
-    // Up from Films: Search; OK types what to look for.
-    let (_, log) = render("search", "library-demo up ok");
+fn search_is_after_the_libraries_and_finds_films_and_shows() {
+    // Below the libraries: Search; OK types what to look for.
+    let (_, log) = render("search", "library-demo down down ok");
     assert!(log.contains(r#""title":"Search""#) && log.contains(r#""done_label":"Search""#), "{log}");
     // What was found: the first result has the focus, under the bar.
-    let (p, _) = render("found", "library-demo up right search-demo down");
+    let (p, _) = render("found", "library-demo down down right search-demo down");
     assert_eq!(pixel(&p, 468, 400), FOCUS, "the first result's ring");
 }
 
