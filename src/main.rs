@@ -102,7 +102,10 @@ type PosterQueue = Arc<(Mutex<Vec<PosterJob>>, Condvar)>;
 /// A title of the server being played.
 struct Playing {
     api: Api,
-    id: String,
+    item: Item,
+    /// The file's streams, as the server described them: what to name when
+    /// it can't be played.
+    streams: Vec<api::MediaStream>,
     /// What the player was asked to open: the shell's news about it says.
     url: String,
     /// Names this playback to the server.
@@ -111,6 +114,8 @@ struct Playing {
     /// Where it resumes, until the player is there: a position reported
     /// before that would lose the place.
     resume_ms: Option<u64>,
+    /// The last position the player told.
+    last_ms: u64,
 }
 
 struct Told {
@@ -1398,13 +1403,14 @@ impl Jellyfin {
         let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let url = api.stream_url(&item.id);
-        let (about, chapters) = match &details {
-            Some((d, poster)) => (Some(playing::about(&item, d, poster.as_deref())), playing::chapters(d)),
-            None => (None, vec![]),
+        let (about, chapters, streams) = match details {
+            Some((d, poster)) => (Some(playing::about(&item, &d, poster.as_deref())), playing::chapters(&d), d.media_streams),
+            None => (None, vec![], vec![]),
         };
         // The token goes in the headers: the URL is logged and shown.
         self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters });
-        self.playing = Some(Playing { api, id: item.id, url, session: session::device_id(), started: false, resume_ms: (at_ms > 0).then_some(at_ms) });
+        let resume_ms = (at_ms > 0).then_some(at_ms);
+        self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -1416,7 +1422,7 @@ impl Jellyfin {
                 position
             }
         };
-        let told = Told { api: p.api.clone(), what, id: p.id.clone(), session: p.session.clone(), position_ms, paused };
+        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), position_ms, paused };
         if self.tell.is_none() {
             self.tell = teller();
         }
@@ -1431,13 +1437,27 @@ impl Jellyfin {
         let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
         let what = if playing.started { Report::Progress } else { Report::Started };
         playing.started = true;
+        playing.last_ms = p.position_ms;
         self.tell(what, p.position_ms, p.paused);
     }
 
     /// Playback is over, however it ended.
     fn ended(&mut self, r: PlaybackResult) {
         if self.playing.as_ref().is_some_and(|p| p.url == r.url) {
-            self.tell(Report::Stopped, r.position_ms, true);
+            match &r.error {
+                // Where it failed isn't where the viewer is: the server
+                // keeps the last place it heard (nothing if it never
+                // opened).
+                Some(e) => {
+                    let p = self.playing.as_ref().expect("checked above");
+                    log::warn!("jellyfin: {} couldn't be played: {e}", p.item.id);
+                    let why = playing::why_not_played(&p.item, e, &p.streams);
+                    let last = p.last_ms;
+                    self.tell(Report::Stopped, last, true);
+                    self.app.flash(why, Tone::Warning);
+                }
+                None => self.tell(Report::Stopped, r.position_ms, true),
+            }
             self.playing = None;
             // Next up changes with what was watched, once the server has
             // heard where it stopped.

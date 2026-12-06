@@ -135,6 +135,37 @@ pub struct Details {
     pub people: Vec<Person>,
     #[serde(deserialize_with = "or_default")]
     pub chapters: Vec<ChapterInfo>,
+    /// The file's video, audio and subtitle streams.
+    #[serde(deserialize_with = "or_default")]
+    pub media_streams: Vec<MediaStream>,
+}
+
+/// One stream of an item's file, as the server describes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaStream {
+    /// "Video", "Audio", "Subtitle"...
+    #[serde(rename = "Type", deserialize_with = "or_default")]
+    pub kind: String,
+    /// FFmpeg's name: "hevc", "dts", "subrip".
+    #[serde(deserialize_with = "or_default")]
+    pub codec: String,
+    /// A finer name when there is one: "DTS-HD MA", "Main 10".
+    #[serde(deserialize_with = "or_default")]
+    pub profile: String,
+}
+
+impl MediaStream {
+    /// What a viewer would call its format: "DTS-HD MA", "TRUEHD", "AV1".
+    pub fn format(&self) -> String {
+        let p = self.profile.trim();
+        // A video profile ("Main 10") says nothing without its codec.
+        if self.kind == "Audio" && !p.is_empty() {
+            p.to_string()
+        } else {
+            self.codec.trim().to_ascii_uppercase()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -523,9 +554,9 @@ impl Api {
         }
     }
 
-    /// Genres, people and chapters of one item, for the player.
+    /// Genres, people, chapters and streams of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
-        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters", self.user_id()))
+        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
     }
 
     /// The poster, about `width` pixels wide.
