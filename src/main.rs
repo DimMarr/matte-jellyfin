@@ -435,6 +435,7 @@ fn main() {
     for old in [playing::OLD_DIR, next_up::OLD_DIR] {
         let _ = std::fs::remove_dir_all(app.data_dir().join(old));
     }
+    let _ = std::fs::remove_file(app.data_dir().join(views_cache::OLD_FILE));
     let jellyfin = Jellyfin {
         app: app.clone(),
         ui: ui.as_weak(),
@@ -852,7 +853,7 @@ impl Jellyfin {
     /// The libraries kept from last time, at once, then the server's.
     fn load_views(&mut self) {
         if self.views.is_empty() {
-            let cached = self.views_key().and_then(|k| views_cache::load(&self.views_path(), &k));
+            let cached = self.views_key().and_then(|k| views_cache::load(self.app.cache_storage(), &k));
             if let Some(v) = cached {
                 self.set_views(v);
             }
@@ -862,7 +863,7 @@ impl Jellyfin {
             |j, r| match r {
                 Ok(v) => {
                     if let Some(k) = j.views_key() {
-                        views_cache::save(&j.views_path(), &k, &v);
+                        views_cache::save(j.app.cache_storage(), &k, &v);
                     }
                     if v.is_empty() && !std::mem::replace(&mut j.told_no_library, true) {
                         j.app.notify("This server has no film or show library Jellyfin can show here. Search still works.", Tone::Info);
@@ -875,10 +876,6 @@ impl Jellyfin {
                 Err(e) => log::warn!("jellyfin: libraries: {}", explain(&e)),
             },
         );
-    }
-
-    fn views_path(&self) -> PathBuf {
-        self.app.data_dir().join("libraries.json")
     }
 
     /// Whose libraries: they differ by server and user.
