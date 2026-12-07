@@ -122,6 +122,6 @@ fn the_letter_rail_is_right_of_the_last_column() {
     // From the row's last poster, Right: the rail, on that poster's letter
     // (E), then Down to F. The poster loses the focus.
     let (p, _) = render("rail", "library-demo right right right right right right down");
-    assert_eq!(pixel(&p, 1872, 462), FOCUS, "F on the rail is focused");
+    assert_eq!(pixel(&p, 1800, 470), FOCUS, "F on the rail is focused");
     assert_ne!(pixel(&p, 1580, 400), FOCUS, "the poster isn't");
 }
