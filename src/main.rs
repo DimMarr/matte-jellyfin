@@ -14,11 +14,12 @@ mod nav;
 mod next_up;
 mod playing;
 mod session;
+mod views_cache;
 
 slint::include_modules!();
 
-use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User};
-use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SEARCH, SECTION_SHOWS};
+use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User, View, ViewKind};
+use nav::{Counts, Effect, Nav, Place, Step, ACCOUNT, COLUMNS, SEARCH};
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -337,7 +338,13 @@ struct Jellyfin {
     /// They couldn't be loaded.
     users_failed: bool,
     /// What was searched, the films and the shows, as the sections are.
-    libraries: [Library; 3],
+    /// The server's libraries the app shows, as last heard.
+    views: Vec<View>,
+    /// The viewer was told this server has none the app can show.
+    told_no_library: bool,
+    /// One per section: each library's items, what was searched, and none
+    /// for Account.
+    libraries: Vec<Library>,
     /// What is searched; empty before the first search.
     query: String,
     /// Counts the searches: answers to an older one are dropped.
@@ -418,13 +425,6 @@ fn main() {
     let ui = JellyfinWindow::new().expect("window");
     ui.set_reduce_motion(app.preferences().reduce_motion);
     ui.set_logo(logo());
-    let icons = ui.global::<Icons>();
-    let sections: Vec<NavEntry> = SECTIONS
-        .iter()
-        .zip([icons.get_search(), icons.get_film(), icons.get_tv(), icons.get_info()])
-        .map(|(l, icon)| NavEntry { label: (*l).into(), icon })
-        .collect();
-    ui.set_sections(ModelRc::new(VecModel::from(sections)));
     let m_tiles = Rc::new(VecModel::default());
     let m_rows = Rc::new(VecModel::default());
     ui.set_tiles(ModelRc::from(m_tiles.clone()));
@@ -435,6 +435,7 @@ fn main() {
     for old in [playing::OLD_DIR, next_up::OLD_DIR] {
         let _ = std::fs::remove_dir_all(app.data_dir().join(old));
     }
+    let _ = std::fs::remove_file(app.data_dir().join(views_cache::OLD_FILE));
     let jellyfin = Jellyfin {
         app: app.clone(),
         ui: ui.as_weak(),
@@ -446,7 +447,9 @@ fn main() {
         error: None,
         users: Vec::new(),
         users_failed: false,
-        libraries: Default::default(),
+        views: Vec::new(),
+        told_no_library: false,
+        libraries: no_libraries(),
         query: String::new(),
         searches: 0,
         pages: Vec::new(),
@@ -470,6 +473,7 @@ fn main() {
         m_rows,
     };
     JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
+    with(|j| j.show_sections());
     app.on_event(|e| with(|j| j.event(e)));
     if tvos_app::headless() {
         // A made-up server for screenshots: never a real one.
@@ -497,6 +501,11 @@ fn logo() -> slint::Image {
             slint::Image::default()
         }
     }
+}
+
+/// Search and Account, before the server's libraries are known.
+fn no_libraries() -> Vec<Library> {
+    (0..2).map(|_| Library::default()).collect()
 }
 
 /// What to check when a certificate is refused. Never plain HTTP: the
@@ -716,7 +725,10 @@ impl Jellyfin {
         self.codes = false;
         self.over.clear();
         self.attempt += 1;
-        self.libraries = Default::default();
+        self.views.clear();
+        self.told_no_library = false;
+        self.libraries = no_libraries();
+        self.nav.sections = 2;
         self.query.clear();
         self.pages.clear();
         self.posters.clear();
@@ -824,17 +836,112 @@ impl Jellyfin {
         self.attempt += 1;
         self.pages.clear();
         self.scroll = 0.0;
-        self.libraries = Default::default();
+        self.libraries.iter_mut().for_each(|l| *l = Library::default());
         self.query.clear();
         self.nav.launch();
         match self.place() {
             Place::Setup if self.session.server.is_some() => self.load_users(),
             Place::Setup => {}
             _ => {
+                self.load_views();
                 self.load_section();
                 self.refresh_next_up();
             }
         }
+    }
+
+    /// The libraries kept from last time, at once, then the server's.
+    fn load_views(&mut self) {
+        if self.views.is_empty() {
+            let cached = self.views_key().and_then(|k| views_cache::load(self.app.cache_storage(), &k));
+            if let Some(v) = cached {
+                self.set_views(v);
+            }
+        }
+        self.ask(
+            |api| api.views(),
+            |j, r| match r {
+                Ok(v) => {
+                    if let Some(k) = j.views_key() {
+                        views_cache::save(j.app.cache_storage(), &k, &v);
+                    }
+                    if v.is_empty() && !std::mem::replace(&mut j.told_no_library, true) {
+                        j.app.notify("This server has no film or show library Jellyfin can show here. Search still works.", Tone::Info);
+                    }
+                    j.set_views(v);
+                }
+                // Search and Account still work; the libraries come back
+                // with the next start.
+                Err(e) if j.views.is_empty() => j.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
+                Err(e) => log::warn!("jellyfin: libraries: {}", explain(&e)),
+            },
+        );
+    }
+
+    /// Whose libraries: they differ by server and user.
+    fn views_key(&self) -> Option<String> {
+        Some(format!("{} {}", self.session.server.as_ref()?.url, self.session.user.as_ref()?.id))
+    }
+
+    /// The sections become `views`, then Search and Account. What was
+    /// loaded of a library still listed is kept, and so is the focus on it.
+    fn set_views(&mut self, views: Vec<View>) {
+        if views == self.views && self.libraries.len() == views.len() + 2 {
+            return;
+        }
+        let first = self.views.is_empty();
+        let (on_search, on_account) = (self.nav.on_search(), self.nav.section == self.nav.account());
+        let focused = self.views.get(self.nav.section).map(|v| v.id.clone());
+        let mut libs = std::mem::take(&mut self.libraries);
+        let searched = if libs.len() == self.views.len() + 2 { libs.remove(self.views.len()) } else { Library::default() };
+        let mut old: HashMap<String, Library> = self.views.iter().map(|v| v.id.clone()).zip(libs).collect();
+        self.libraries = views.iter().map(|v| old.remove(&v.id).unwrap_or_default()).collect();
+        self.libraries.push(searched);
+        self.libraries.push(Library::default());
+        let n = views.len();
+        // The same section stays focused: a library by its id, Search and
+        // Account at the end. The first time, the first library, unless the
+        // viewer is already busy elsewhere.
+        // None: the focused library is gone, or this is the first list.
+        let kept = match focused {
+            Some(id) => views.iter().position(|v| v.id == id),
+            None if first && !self.nav.in_content => None,
+            None if on_search => Some(n),
+            None if on_account => Some(n + 1),
+            None => None,
+        };
+        self.views = views;
+        self.nav.sections = n + 2;
+        match kept {
+            // The same section, maybe elsewhere in the list: where the
+            // viewer was in it stays.
+            Some(s) => self.nav.section = s,
+            None => (self.nav.section, self.nav.item, self.nav.in_content, self.nav.on_bar) = (0, 0, false, false),
+        }
+        self.show_sections();
+        self.load_section();
+    }
+
+    /// The left pane: the libraries, then Search and Account.
+    fn show_sections(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let icons = ui.global::<Icons>();
+        let mut sections: Vec<NavEntry> = self
+            .views
+            .iter()
+            .map(|v| NavEntry {
+                label: v.name.as_str().into(),
+                icon: match v.kind {
+                    ViewKind::Films => icons.get_film(),
+                    ViewKind::Shows => icons.get_tv(),
+                    ViewKind::Collections => icons.get_folder(),
+                    ViewKind::Mixed => icons.get_grid(),
+                },
+            })
+            .collect();
+        sections.push(NavEntry { label: SEARCH.into(), icon: icons.get_search() });
+        sections.push(NavEntry { label: ACCOUNT.into(), icon: icons.get_info() });
+        ui.set_sections(ModelRc::new(VecModel::from(sections)));
     }
 
     fn load_users(&mut self) {
@@ -858,7 +965,12 @@ impl Jellyfin {
     fn load_section(&mut self) {
         let section = self.nav.section;
         let item = self.nav.item;
-        let query = (section == SECTION_SEARCH).then(|| self.query.clone());
+        let searching = self.nav.on_search();
+        let query = searching.then(|| self.query.clone());
+        let view = self.views.get(section).cloned();
+        if !searching && view.is_none() {
+            return;
+        }
         if query.as_ref().is_some_and(String::is_empty) {
             return;
         }
@@ -872,21 +984,32 @@ impl Jellyfin {
             return;
         }
         l.loading = true;
-        let kind = if section == SECTION_SHOWS { Kind::Series } else { Kind::Movie };
+        let id = view.as_ref().map(|v| v.id.clone());
         self.ask(
-            move |api| match query {
-                Some(q) => api.search(&q, start),
-                None => api.library(kind, start),
+            move |api| match (query, view) {
+                (Some(q), _) => api.search(&q, start),
+                (None, Some(v)) => api.library(&v, start),
+                (None, None) => Ok(Items::default()),
             },
             move |j, r| {
-                if section == SECTION_SEARCH && j.searches != search {
-                    return;
-                }
-                let l = &mut j.libraries[section];
+                // The search, or the library, asked for.
+                // Where it is now: the sections may have moved meanwhile.
+                let section = if searching {
+                    if j.searches != search {
+                        return;
+                    }
+                    j.nav.search()
+                } else {
+                    match j.views.iter().position(|v| Some(&v.id) == id.as_ref()) {
+                        Some(i) => i,
+                        None => return,
+                    }
+                };
+                let Some(l) = j.libraries.get_mut(section) else { return };
                 l.loading = false;
                 match r {
                     Ok(Items { items, received, total }) => {
-                        if section == SECTION_SEARCH && start == 0 {
+                        if searching && start == 0 {
                             // How many, never what was typed.
                             log::info!("jellyfin: search: {} found", items.len());
                         }
@@ -895,8 +1018,8 @@ impl Jellyfin {
                         l.total = if received == 0 { start } else { total };
                         l.items.extend(items);
                         // The first results of a search: the focus goes to them.
-                        let found = section == SECTION_SEARCH && start == 0 && !l.items.is_empty();
-                        if found && j.nav.section == SECTION_SEARCH && j.nav.on_bar {
+                        let found = searching && start == 0 && !l.items.is_empty();
+                        if found && j.nav.on_search() && j.nav.on_bar {
                             (j.nav.on_bar, j.nav.item) = (false, 0);
                         }
                     }
@@ -993,7 +1116,7 @@ impl Jellyfin {
         self.save();
         self.nav.reset();
         match self.session.user {
-            Some(_) => self.load_section(),
+            Some(_) => self.load_views(),
             None if self.session.server.is_some() => self.load_users(),
             None => {}
         }
@@ -1192,7 +1315,8 @@ impl Jellyfin {
         self.forget();
         self.session.user = Some(user);
         self.save();
-        self.nav.reset();
+        self.nav = Nav::default();
+        self.load_views();
         self.load_section();
         self.refresh_next_up();
     }
@@ -1305,7 +1429,10 @@ impl Jellyfin {
     fn search(&mut self, query: &str) {
         self.query = query.to_string();
         self.searches += 1;
-        self.libraries[SECTION_SEARCH] = Library::default();
+        let i = self.nav.search();
+        if let Some(l) = self.libraries.get_mut(i) {
+            *l = Library::default();
+        }
         self.scroll = 0.0;
         self.nav.item = 0;
         self.load_section();
@@ -1465,8 +1592,9 @@ impl Jellyfin {
 
     fn counts(&self) -> Counts {
         let place = self.place();
+        let account = self.nav.section == self.nav.account();
         let items = match (place, self.libraries.get(self.nav.section)) {
-            (Place::Library, Some(l)) => l.items.len(),
+            (Place::Library, Some(l)) if !account => l.items.len(),
             _ => self.rows().len(),
         };
         Counts { place, items }
@@ -1492,7 +1620,7 @@ impl Jellyfin {
             }
             Effect::Open(i) => match self.place() {
                 Place::Setup | Place::Over => self.setup_open(i),
-                Place::Library if self.nav.section == SECTION_ACCOUNT => match i {
+                Place::Library if self.nav.section == self.nav.account() => match i {
                     0 => self.open_over(Over::Servers),
                     1 => self.open_over(Over::Ask(Question::SignOut)),
                     _ => self.open_over(Over::Ask(Question::Remove)),
@@ -1546,7 +1674,7 @@ impl Jellyfin {
 
     /// The page of `item`, its seasons or episodes loading.
     fn open(&mut self, item: Item, series: String) {
-        let loading = matches!(item.kind, Kind::Series | Kind::Season);
+        let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet);
         let show = item.kind == Kind::Series;
         self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading });
         self.nav.push();
@@ -1569,13 +1697,17 @@ impl Jellyfin {
     /// The seasons or episodes of page `i`, again: what is shown stays
     /// until they come.
     fn load_children_at(&mut self, i: usize) {
-        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season)) else { return };
+        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet)) else { return };
         p.loading = true;
         p.error = None;
         let (id, kind, series) = (p.item.id.clone(), p.item.kind, p.series.clone());
         let of = id.clone();
         self.ask(
-            move |api| if kind == Kind::Series { api.seasons(&id) } else { api.episodes(&series, &id) },
+            move |api| match kind {
+                Kind::Series => api.seasons(&id),
+                Kind::BoxSet => api.collection(&id),
+                _ => api.episodes(&series, &id),
+            },
             move |j, r| {
                 // Not necessarily the page in front any more.
                 let Some(p) = j.pages.iter_mut().find(|p| p.item.id == of) else { return };
@@ -2060,7 +2192,8 @@ impl Jellyfin {
         let Some(ui) = self.ui.upgrade() else { return };
         let place = self.place();
         let section = self.nav.section;
-        let grid = place == Place::Library && section != SECTION_ACCOUNT;
+        let grid = place == Place::Library && section != self.nav.account();
+        let searching = self.nav.on_search();
         let next = match self.over.last() {
             Some(Over::Next(n)) => Some((n.item.clone(), n.left(), n.still.clone(), n.progress())),
             _ => None,
@@ -2069,13 +2202,20 @@ impl Jellyfin {
             UP_NEXT_LIST_TOP
         } else if self.code().is_some() {
             CODE_LIST_TOP
-        } else if grid && section == SECTION_SEARCH {
+        } else if grid && searching {
             SEARCH_LIST_TOP
         } else {
             LIST_TOP[place as usize]
         };
         ui.set_place(place as i32);
         ui.set_section(section as i32);
+        ui.set_section_kind(if searching {
+            1
+        } else if section == self.nav.account() {
+            2
+        } else {
+            0
+        });
         ui.set_in_content(self.nav.in_content);
         ui.set_on_bar(self.nav.on_bar);
         ui.set_query(self.query.as_str().into());
@@ -2120,17 +2260,26 @@ impl Jellyfin {
                 };
             }
             Place::Library => {
-                title = SECTIONS[section].into();
-                if let Some(l) = self.libraries.get(section) {
+                let view = self.views.get(section);
+                title = match view {
+                    Some(v) => v.name.clone(),
+                    None if searching => SEARCH.into(),
+                    None => ACCOUNT.into(),
+                };
+                if let Some(l) = self.libraries.get(section).filter(|_| grid) {
                     if l.items.is_empty() {
                         empty = match (&l.error, l.next) {
                             (Some(e), _) => e.clone(),
-                            _ if section == SECTION_SEARCH && self.query.is_empty() => "Find a film or a show by its name.".into(),
-                            (None, None) if section == SECTION_SEARCH => "Searching…".into(),
+                            _ if searching && self.query.is_empty() => "Find a film or a show by its name.".into(),
+                            (None, None) if searching => "Searching…".into(),
                             (None, None) => "Loading…".into(),
-                            _ if section == SECTION_SEARCH => format!("No film or show matches “{}”.", self.query),
-                            _ if section == SECTION_FILMS => "This server has no films.".into(),
-                            _ => "This server has no shows.".into(),
+                            _ if searching => format!("No film or show matches “{}”.", self.query),
+                            _ => match view.map(|v| v.kind) {
+                                Some(ViewKind::Films) => "This library has no films.".into(),
+                                Some(ViewKind::Shows) => "This library has no shows.".into(),
+                                Some(ViewKind::Collections) => "This library has no collections.".into(),
+                                _ => "This library is empty.".into(),
+                            },
                         };
                     }
                 }
@@ -2192,11 +2341,12 @@ impl Jellyfin {
                     let poster = self.poster(i);
                     let subtitle = match (i.kind, i.unplayed()) {
                         // Films and shows together: which one it is.
-                        (k, _) if section == SECTION_SEARCH => {
+                        (k, _) if searching => {
                             let what = if k == Kind::Series { "Show" } else { "Film" };
                             i.production_year.map(|y| format!("{what} · {y}")).unwrap_or_else(|| what.into())
                         }
                         (Kind::Series, Some(n)) if n > 0 => plural(n, "episode"),
+                        (Kind::BoxSet, _) => "Collection".into(),
                         _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
                     };
                     PosterTile {

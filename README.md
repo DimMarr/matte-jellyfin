@@ -78,8 +78,10 @@ Restart the box: Jellyfin is on Home.
 - **Signing in**: the server's address (one copied from a browser works),
   then a user from its list, a user name and password typed on the system
   keyboard, or Quick Connect. Several servers, each with its own user.
-- **Browsing**: films, shows, seasons and episodes, collections' films,
-  with posters, progress bars and watched marks. Search across all of them.
+- **Browsing**: the server's own libraries (films, shows, collections),
+  each its own section in your order; seasons and episodes, collections'
+  films, with posters, progress bars and watched marks. Search across all
+  of them.
   A show's page resumes it where you are in one press; anything can be
   marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's

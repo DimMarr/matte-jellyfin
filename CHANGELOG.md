@@ -22,6 +22,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The sections are the server's own libraries, in the user's order
+  ("Films", "Kids' films", "Anime"...), each with only its titles, then
+  Search and Account. Film, show, collection and mixed libraries are
+  listed; music, photos and live TV are left out until the app plays
+  them. A collection opens on its films. The libraries are kept between
+  starts, so the sections show before the server answers.
+
 - An episode in a season's list opens its page (Play, Resume, Mark as
   watched) instead of playing at once; the season's first button plays
   the next one to watch.

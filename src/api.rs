@@ -79,6 +79,8 @@ pub enum Kind {
     Series,
     Season,
     Episode,
+    /// A collection of films.
+    BoxSet,
     #[default]
     #[serde(other)]
     Other,
@@ -105,6 +107,9 @@ pub struct Item {
     /// The show an episode or a season is of.
     #[serde(deserialize_with = "or_default")]
     pub series_id: String,
+    /// A library's: "movies", "tvshows", "boxsets", "music"...
+    #[serde(deserialize_with = "or_default")]
+    pub collection_type: String,
     /// The season an episode is of.
     #[serde(deserialize_with = "or_default")]
     pub season_id: String,
@@ -243,6 +248,48 @@ impl Item {
         match self.runtime_ms() {
             Some(t) => (self.resume_ms() as f32 / t as f32).clamp(0.0, 1.0),
             None => 0.0,
+        }
+    }
+}
+
+/// One of the server's libraries, as a section of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    pub id: String,
+    pub name: String,
+    pub kind: ViewKind,
+}
+
+/// What a library holds, as far as the app goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewKind {
+    Films,
+    Shows,
+    Collections,
+    /// Films and shows together.
+    Mixed,
+}
+
+impl ViewKind {
+    /// None: a library the app can't show yet (music, photos, live TV,
+    /// books...).
+    pub fn of(collection_type: &str) -> Option<Self> {
+        match collection_type {
+            "movies" => Some(Self::Films),
+            "tvshows" => Some(Self::Shows),
+            "boxsets" => Some(Self::Collections),
+            "" | "mixed" => Some(Self::Mixed),
+            _ => None,
+        }
+    }
+
+    /// The items of such a library that are listed in its grid.
+    fn types(self) -> &'static str {
+        match self {
+            Self::Films => "Movie",
+            Self::Shows => "Series",
+            Self::Collections => "BoxSet",
+            Self::Mixed => "Movie,Series",
         }
     }
 }
@@ -533,14 +580,52 @@ impl Api {
         Ok(Items { items, received, total: a.total_record_count })
     }
 
-    /// Every film, or every show, by name, from the `start`th.
+    /// The user's libraries the app can show, in the user's order.
+    pub fn views(&self) -> Result<Vec<View>, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        #[derive(Default)]
+        struct Entry {
+            id: String,
+            #[serde(deserialize_with = "or_default")]
+            name: String,
+            #[serde(deserialize_with = "or_default")]
+            collection_type: String,
+            /// "CollectionFolder" for a library; "Channel" for a plugin's.
+            #[serde(rename = "Type", deserialize_with = "or_default")]
+            kind: String,
+        }
+        let a: Answer = self.get(&format!("/UserViews?userId={}", self.user_id()))?;
+        Ok(a.items
+            .into_iter()
+            .filter(|e| is_id(&e.id) && (e.kind == "CollectionFolder" || !e.collection_type.is_empty()))
+            .filter_map(|e| Some(View { kind: ViewKind::of(&e.collection_type)?, id: e.id, name: e.name }))
+            .collect())
+    }
+
+    /// The films or shows of a library, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
-    // would put the collection, which can't be opened here.
-    pub fn library(&self, kind: Kind, start: usize) -> Result<Items, Error> {
-        let kind = if kind == Kind::Series { "Series" } else { "Movie" };
+    // would put the collection.
+    pub fn library(&self, view: &View, start: usize) -> Result<Items, Error> {
         self.items(&format!(
-            "/Items?userId={}&includeItemTypes={kind}&recursive=true&sortBy=SortName&sortOrder=Ascending\
+            "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&sortBy=SortName&sortOrder=Ascending\
              &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
+            self.user_id(),
+            view.id,
+            view.kind.types()
+        ))
+    }
+
+    /// The films of a collection, by release.
+    pub fn collection(&self, id: &str) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&parentId={id}&sortBy=PremiereDate,SortName&sortOrder=Ascending&limit={MAX_CHILDREN}&enableImageTypes=Primary&imageTypeLimit=1&fields=Overview",
             self.user_id()
         ))
     }
@@ -773,14 +858,15 @@ mod tests {
                 {"Id":"01","Name":null,"Type":"Hologram","UserData":null,"ImageTags":null}],
                "TotalRecordCount":7}"#,
         );
-        let got = api.library(Kind::Movie, 100).unwrap();
+        let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
+        let got = api.library(&films, 100).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
         assert!(a.has_poster() && a.overview.is_empty());
         assert_eq!((got.items[1].kind, got.items[1].has_poster(), got.items[1].progress()), (Kind::Other, false, 0.0));
         let (line, auth, _) = rx.recv().unwrap();
-        assert!(line.contains("includeItemTypes=Movie") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
+        assert!(line.contains("parentId=f1&includeItemTypes=Movie&") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
         assert!(!line.contains("t0k"), "the token is never in the URL");
         assert!(auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""), "{auth}");
     }
@@ -848,6 +934,27 @@ mod tests {
         let line = rx.recv().unwrap().0;
         assert!(line.starts_with("GET /Shows/5e/Episodes?userId=ab12&startItemId=0a&limit=2&"), "{line}");
         assert_eq!(api.next_episode("../x", "0a").unwrap(), None, "a show id that isn't one");
+    }
+
+    #[test]
+    fn the_libraries_are_the_servers_own_in_its_order() {
+        let (api, rx) = server(
+            200,
+            r#"{"Items":[
+                {"Id":"a1","Name":"Films","CollectionType":"movies","Type":"CollectionFolder"},
+                {"Id":"a0","Name":"A plugin's channel","Type":"Channel"},
+                {"Id":"a2","Name":"Music","CollectionType":"music"},
+                {"Id":"a3","Name":"Kids' films","CollectionType":"movies"},
+                {"Id":"a4","Name":"Anime","CollectionType":"tvshows"},
+                {"Id":"a5","Name":"Collections","CollectionType":"boxsets"},
+                {"Id":"a6","Name":"Live TV","CollectionType":"livetv"},
+                {"Id":"a7","Name":"Things","Type":"CollectionFolder"}]}"#,
+        );
+        let v = api.views().unwrap();
+        let got: Vec<(&str, ViewKind)> = v.iter().map(|v| (v.name.as_str(), v.kind)).collect();
+        use ViewKind::*;
+        assert_eq!(got, [("Films", Films), ("Kids' films", Films), ("Anime", Shows), ("Collections", Collections), ("Things", Mixed)]);
+        assert!(rx.recv().unwrap().0.starts_with("GET /UserViews?userId=ab12 "));
     }
 
     #[test]

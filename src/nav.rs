@@ -4,12 +4,9 @@
 
 use tvos_app::{step, Action};
 
-/// The library's sections, in the left pane's order.
-pub const SECTIONS: [&str; 4] = ["Search", "Films", "Shows", "Account"];
-pub const SECTION_SEARCH: usize = 0;
-pub const SECTION_FILMS: usize = 1;
-pub const SECTION_SHOWS: usize = 2;
-pub const SECTION_ACCOUNT: usize = 3;
+/// The sections after the server's libraries, in the left pane's order.
+pub const SEARCH: &str = "Search";
+pub const ACCOUNT: &str = "Account";
 
 /// Posters per row in the library.
 pub const COLUMNS: usize = 5;
@@ -62,6 +59,8 @@ pub enum Step {
 /// Focus in Jellyfin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nav {
+    /// The server's libraries, then Search and Account.
+    pub sections: usize,
     pub section: usize,
     /// Focus is in the section's content (else on the sections).
     pub in_content: bool,
@@ -75,14 +74,31 @@ pub struct Nav {
     rows: Vec<usize>,
 }
 
-/// On the films: searching is a choice, not where one starts.
+/// On the first library: searching is a choice, not where one starts.
 impl Default for Nav {
     fn default() -> Self {
-        Self { section: SECTION_FILMS, in_content: false, on_bar: false, item: 0, row: 0, rows: Vec::new() }
+        Self { sections: 2, section: 0, in_content: false, on_bar: false, item: 0, row: 0, rows: Vec::new() }
     }
 }
 
 impl Nav {
+    /// With `libraries` before Search and Account.
+    pub fn with(libraries: usize) -> Self {
+        Self { sections: libraries + 2, ..Self::default() }
+    }
+
+    pub fn search(&self) -> usize {
+        self.sections - 2
+    }
+
+    pub fn account(&self) -> usize {
+        self.sections - 1
+    }
+
+    pub fn on_search(&self) -> bool {
+        self.section == self.search()
+    }
+
     /// A page opens over what is on screen, focus on its first row.
     pub fn push(&mut self) {
         self.rows.push(self.row);
@@ -96,11 +112,11 @@ impl Nav {
 
     /// Back at the sections (signed in, or out).
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self::with(self.sections - 2);
     }
 
     fn columns(&self) -> usize {
-        if self.section == SECTION_ACCOUNT {
+        if self.section == self.account() {
             1
         } else {
             COLUMNS
@@ -113,7 +129,7 @@ impl Nav {
             return match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    match step(self.section, SECTIONS.len(), d) {
+                    match step(self.section, self.sections, d) {
                         Some(s) => {
                             self.section = s;
                             self.item = 0;
@@ -122,7 +138,7 @@ impl Nav {
                         None => vec![],
                     }
                 }
-                Action::Right | Action::Ok if self.section == SECTION_SEARCH => {
+                Action::Right | Action::Ok if self.on_search() => {
                     (self.in_content, self.on_bar) = (true, true);
                     // OK goes straight to typing.
                     if action == Action::Ok {
@@ -154,7 +170,7 @@ impl Nav {
             };
         }
         let (i, columns) = (self.item, self.columns());
-        if action == Action::Up && self.section == SECTION_SEARCH && i < columns {
+        if action == Action::Up && self.on_search() && i < columns {
             self.on_bar = true;
             return moved;
         }
@@ -221,11 +237,12 @@ impl Nav {
 
     /// Keep focus valid after the lists change size.
     pub fn clamp(&mut self, c: &Counts) {
-        self.section = self.section.min(SECTIONS.len() - 1);
+        self.sections = self.sections.max(2);
+        self.section = self.section.min(self.sections - 1);
         match c.place {
             Place::Library => {
                 self.item = self.item.min(c.items.saturating_sub(1));
-                if self.section != SECTION_SEARCH {
+                if !self.on_search() {
                     self.on_bar = false;
                 } else if c.items == 0 {
                     // Nothing found: the bar keeps the focus.
@@ -252,7 +269,7 @@ mod tests {
     #[test]
     fn setup_is_a_list_and_back_leaves() {
         let c = at(Place::Setup, 2);
-        let mut j = Nav::default();
+        let mut j = Nav::with(2);
         j.launch();
         j.handle(Action::Down, &c);
         assert!(j.handle(Action::Down, &c).is_empty(), "no wrap");
@@ -262,7 +279,7 @@ mod tests {
 
     #[test]
     fn back_from_the_code_returns_to_the_setup_row() {
-        let mut j = Nav { row: 1, ..Default::default() };
+        let mut j = Nav { row: 1, ..Nav::with(2) };
         j.push();
         assert_eq!(j.handle(Action::Back, &at(Place::Over, 1)), vec![Step::Do(Effect::Parent)]);
         assert_eq!(j.row, 1);
@@ -271,8 +288,8 @@ mod tests {
     #[test]
     fn library_grid() {
         let c = at(Place::Library, 12); // rows of 5, 5, 2
-        let mut j = Nav::default();
-        assert_eq!(j.handle(Action::Down, &c), vec![Step::Do(Effect::Section(SECTION_SHOWS))]);
+        let mut j = Nav::with(2);
+        assert_eq!(j.handle(Action::Down, &c), vec![Step::Do(Effect::Section(1))]);
         j.handle(Action::Right, &c);
         assert!(j.in_content);
         for _ in 0..9 {
@@ -294,8 +311,8 @@ mod tests {
     #[test]
     fn the_search_bar_is_above_the_results() {
         let (none, some) = (at(Place::Library, 0), at(Place::Library, 7));
-        let mut j = Nav::default();
-        assert_eq!(j.handle(Action::Up, &none), vec![Step::Do(Effect::Section(SECTION_SEARCH))]);
+        let mut j = Nav { section: 1, ..Nav::with(2) };
+        assert_eq!(j.handle(Action::Down, &none), vec![Step::Do(Effect::Section(2))], "Search is after the libraries");
         assert_eq!(j.handle(Action::Ok, &none), vec![Step::Do(Effect::Search)]);
         j.clamp(&none);
         assert!(j.in_content && j.on_bar, "nothing found yet: still on the bar");
@@ -310,15 +327,28 @@ mod tests {
         assert_eq!(j.handle(Action::Ok, &some), vec![Step::Do(Effect::Search)]);
         j.handle(Action::Back, &some);
         assert!(!j.in_content && !j.on_bar, "back on the sections");
-        let mut j = Nav { section: SECTION_SEARCH, in_content: true, item: 3, ..Default::default() };
+        let mut j = Nav { section: 2, in_content: true, item: 3, ..Nav::with(2) };
         j.clamp(&none);
         assert!(j.in_content && j.on_bar, "the results went away");
     }
 
     #[test]
+    fn the_libraries_come_first_then_search_and_account() {
+        let mut j = Nav::with(3);
+        assert_eq!((j.section, j.search(), j.account()), (0, 3, 4), "on the first library");
+        j.section = 4;
+        j.reset();
+        assert_eq!((j.sections, j.section), (5, 0));
+        assert!(Nav::with(0).on_search(), "no library: Search first");
+        let mut j = Nav { section: 9, ..Nav::with(1) };
+        j.clamp(&at(Place::Library, 0));
+        assert_eq!(j.section, 2, "a library gone: the last section");
+    }
+
+    #[test]
     fn account_is_one_column() {
         let c = at(Place::Library, 2);
-        let mut j = Nav { section: SECTION_ACCOUNT, in_content: true, ..Default::default() };
+        let mut j = Nav { section: 3, in_content: true, ..Nav::with(2) };
         assert!(j.handle(Action::Right, &c).is_empty());
         j.handle(Action::Down, &c);
         assert_eq!(j.item, 1);
@@ -329,7 +359,7 @@ mod tests {
     #[test]
     fn pages_stack_and_give_the_row_back() {
         let c = at(Place::Page, 4);
-        let mut j = Nav { item: 7, in_content: true, ..Default::default() };
+        let mut j = Nav { item: 7, in_content: true, ..Nav::with(2) };
         j.push();
         j.handle(Action::Down, &c);
         j.handle(Action::Down, &c);
@@ -345,7 +375,7 @@ mod tests {
     #[test]
     fn an_empty_library_keeps_focus_on_the_sections() {
         let c = at(Place::Library, 0);
-        let mut j = Nav { in_content: true, item: 3, ..Default::default() };
+        let mut j = Nav { in_content: true, item: 3, ..Nav::with(2) };
         j.clamp(&c);
         assert!(!j.in_content);
         assert!(j.handle(Action::Right, &c).is_empty());
