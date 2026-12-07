@@ -216,6 +216,7 @@ export component JellyfinScreen {
     in property <bool> in-content;
     in property <bool> on-bar; // in the content, on the search bar
     in property <string> query;
+    in property <string> sort-text; // how a library is sorted
     in property <int> focus-index; // in the open list or grid
     in property <int> first;
     in property <[PosterTile]> tiles;
@@ -246,7 +247,7 @@ export component JellyfinScreen {
     property <bool> search: root.place == 1 && root.section-kind == 1;
     // Where the list or the grid starts.
     property <length> left: root.up-next ? 96px + 880px + 80px : root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
-    property <length> top: root.up-next ? 560px : root.place == 2 ? 430px : root.search ? 280px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
+    property <length> top: root.up-next ? 560px : root.place == 2 ? 430px : root.grid ? 280px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
     property <length> list-width: 1920px - root.left - Theme.margin-x;
 
     Breadcrumb {
@@ -479,6 +480,35 @@ export component JellyfinScreen {
         font-family: Theme.ui-font;
         font-size: 24px;
         font-weight: 500;
+    }
+    // A library's sort, above its posters.
+    if root.grid && !root.search: sort-bar := Rectangle {
+        property <bool> focused: root.active && root.in-content && root.on-bar;
+        x: root.left;
+        y: 170px;
+        height: 88px;
+        width: sort-row.preferred-width + 56px;
+        border-radius: Theme.radius-tile;
+        background: self.focused ? Theme.focus : Theme.surface-2;
+        sort-row := HorizontalLayout {
+            x: 28px;
+            spacing: 16px;
+            alignment: start;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chapters;
+                size: 32px;
+                color: sort-bar.focused ? Theme.ground : Theme.text-2;
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Sort: " + root.sort-text;
+                color: sort-bar.focused ? Theme.ground : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 28px;
+                font-weight: 500;
+            }
+        }
     }
     if root.search: Rectangle {
         property <bool> focused: root.active && root.in-content && root.on-bar;

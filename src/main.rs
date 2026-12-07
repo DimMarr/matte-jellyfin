@@ -14,6 +14,7 @@ mod nav;
 mod next_up;
 mod playing;
 mod session;
+mod sort;
 mod views_cache;
 
 slint::include_modules!();
@@ -233,6 +234,8 @@ enum Over {
     /// Something that can't be undone, asked first.
     Ask(Question),
     Code(Code),
+    /// How the library in front is sorted.
+    Sort,
     /// The next episode, about to start.
     Next(Box<UpNext>),
 }
@@ -320,6 +323,8 @@ enum Open {
     Close,
     /// The next episode, now.
     PlayNext,
+    /// Sort the library in front this way (the same: the other way round).
+    Sort(sort::By),
 }
 
 struct Jellyfin {
@@ -347,6 +352,10 @@ struct Jellyfin {
     libraries: Vec<Library>,
     /// What is searched; empty before the first search.
     query: String,
+    /// Counts the sorts chosen: answers for an older one are dropped.
+    sortings: u64,
+    /// How each library is sorted, by its id.
+    sorts: HashMap<String, sort::Sort>,
     /// Counts the searches: answers to an older one are dropped.
     searches: u64,
     pages: Vec<Page>,
@@ -448,6 +457,8 @@ fn main() {
         users: Vec::new(),
         users_failed: false,
         views: Vec::new(),
+        sortings: 0,
+        sorts: sort::load(app.data_dir(), app.local_storage()),
         told_no_library: false,
         libraries: no_libraries(),
         query: String::new(),
@@ -922,6 +933,26 @@ impl Jellyfin {
         self.load_section();
     }
 
+    /// How the library in front is sorted.
+    fn sort(&self) -> sort::Sort {
+        self.views.get(self.nav.section).and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
+    }
+
+    /// The library in front, sorted by `by` (again: the other way round),
+    /// from its first poster.
+    fn sorted(&mut self, by: sort::By) {
+        let Some(id) = self.views.get(self.nav.section).map(|v| v.id.clone()) else { return };
+        let s = self.sort().chosen(by);
+        self.sorts.insert(id, s);
+        self.sortings += 1;
+        sort::save(self.app.local_storage(), &self.sorts);
+        if let Some(l) = self.libraries.get_mut(self.nav.section) {
+            *l = Library::default();
+        }
+        (self.nav.item, self.scroll) = (0, 0.0);
+        self.load_section();
+    }
+
     /// The left pane: the libraries, then Search and Account.
     fn show_sections(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -985,21 +1016,26 @@ impl Jellyfin {
         }
         l.loading = true;
         let id = view.as_ref().map(|v| v.id.clone());
+        let (sort, sortings) = (self.sort(), self.sortings);
         self.ask(
             move |api| match (query, view) {
                 (Some(q), _) => api.search(&q, start),
-                (None, Some(v)) => api.library(&v, start),
+                (None, Some(v)) => api.library(&v, start, sort),
                 (None, None) => Ok(Items::default()),
             },
             move |j, r| {
                 // The search, or the library, asked for.
                 // Where it is now: the sections may have moved meanwhile.
+                // A library sorted otherwise since waits for its new answer.
                 let section = if searching {
                     if j.searches != search {
                         return;
                     }
                     j.nav.search()
                 } else {
+                    if j.sortings != sortings {
+                        return;
+                    }
                     match j.views.iter().position(|v| Some(&v.id) == id.as_ref()) {
                         Some(i) => i,
                         None => return,
@@ -1014,9 +1050,18 @@ impl Jellyfin {
                             log::info!("jellyfin: search: {} found", items.len());
                         }
                         l.next = Some(start + received);
-                        // An empty page ends the list whatever the total says.
-                        l.total = if received == 0 { start } else { total };
-                        l.items.extend(items);
+                        // An empty page ends the list whatever the total says;
+                        // shuffled, one page: the next would be shuffled anew.
+                        l.total = if received == 0 {
+                            start
+                        } else if sort.by == sort::By::Random && !searching {
+                            start + received
+                        } else {
+                            total
+                        };
+                        // Shuffled pages may list a title twice.
+                        let have: std::collections::HashSet<String> = l.items.iter().map(|i| i.id.clone()).collect();
+                        l.items.extend(items.into_iter().filter(|i| !have.contains(&i.id)));
                         // The first results of a search: the focus goes to them.
                         let found = searching && start == 0 && !l.items.is_empty();
                         if found && j.nav.on_search() && j.nav.on_bar {
@@ -1446,6 +1491,25 @@ impl Jellyfin {
         match self.over.last() {
             Some(Over::Code(_)) => return vec![row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Next(_)) => return vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Sort) => {
+                let now = self.sort();
+                return sort::By::ALL
+                    .iter()
+                    .map(|&by| {
+                        let mut r = row(by.label(), "", if by == now.by { "check" } else { "" }, Open::Sort(by));
+                        r.value = if by == now.by { now.order() } else { sort::Sort::new(by).order() }.into();
+                        if by == now.by {
+                            r.description = match by {
+                                sort::By::Random => "Press OK to shuffle again".into(),
+                                _ => format!("Press OK for {}", now.chosen(by).order()),
+                            };
+                        } else if by == sort::By::Random {
+                            r.description = format!("{} titles picked at random", api::PAGE);
+                        }
+                        r
+                    })
+                    .collect();
+            }
             Some(Over::Ask(q)) => {
                 let (_, _, yes) = self.question(*q);
                 let (icon, tone) = match q {
@@ -1613,6 +1677,13 @@ impl Jellyfin {
                 self.load_section();
             }
             Effect::Search => self.type_text(Typing::Search, self.query.clone(), ""),
+            Effect::Sort if self.views.get(self.nav.section).is_some() => {
+                // On the sort in use: OK turns it around.
+                let at = sort::By::ALL.iter().position(|b| *b == self.sort().by).unwrap_or(0);
+                self.open_over(Over::Sort);
+                self.nav.row = at;
+            }
+            Effect::Sort => {}
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent => {
                 self.pages.pop();
@@ -1669,6 +1740,11 @@ impl Jellyfin {
                 self.nav.pop();
             }
             Open::PlayNext => self.play_next(),
+            Open::Sort(by) => {
+                self.close_over();
+                self.nav.pop();
+                self.sorted(by);
+            }
         }
     }
 
@@ -2202,7 +2278,7 @@ impl Jellyfin {
             UP_NEXT_LIST_TOP
         } else if self.code().is_some() {
             CODE_LIST_TOP
-        } else if grid && searching {
+        } else if grid {
             SEARCH_LIST_TOP
         } else {
             LIST_TOP[place as usize]
@@ -2219,6 +2295,8 @@ impl Jellyfin {
         ui.set_in_content(self.nav.in_content);
         ui.set_on_bar(self.nav.on_bar);
         ui.set_query(self.query.as_str().into());
+        let s = self.sort();
+        ui.set_sort_text(format!("{} · {}", s.by.label(), s.order()).into());
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         match place {
@@ -2227,6 +2305,11 @@ impl Jellyfin {
                 title = if n.series_name.is_empty() { n.name.clone() } else { n.series_name.clone() };
                 info = [Some(full_name(n)), n.runtime_ms().map(minutes)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 overview = n.overview.clone();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Sort)) => {
+                let name = self.views.get(self.nav.section).map(|v| v.name.as_str()).unwrap_or_default();
+                title = format!("Sort {name}");
+                info = "Kept for this library.".into();
             }
             Place::Over if self.code().is_some() => {
                 title = "Enter this code on your phone".into();
@@ -2305,7 +2388,7 @@ impl Jellyfin {
         ui.set_empty_text(empty.into());
         ui.set_error(matches!(place, Place::Setup | Place::Over) && self.error.is_some());
         ui.set_step(match self.over.last() {
-            Some(Over::Servers | Over::Ask(_)) => 0,
+            Some(Over::Servers | Over::Ask(_) | Over::Sort) => 0,
             _ if self.addressing() => 1,
             _ => 2,
         });

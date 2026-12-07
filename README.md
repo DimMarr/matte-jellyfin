@@ -80,8 +80,8 @@ Restart the box: Jellyfin is on Home.
   keyboard, or Quick Connect. Several servers, each with its own user.
 - **Browsing**: the server's own libraries (films, shows, collections),
   each its own section in your order; seasons and episodes, collections'
-  films, with posters, progress bars and watched marks. Search across all
-  of them.
+  films, with posters, progress bars and watched marks, sorted the way
+  you like each library. Search across all of them.
   A show's page resumes it where you are in one press; anything can be
   marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's
