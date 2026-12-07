@@ -3,7 +3,7 @@
 # next to bin/ and the tile's picture.
 id = "dev.dimmarr.jellyfin"
 name = "Jellyfin"
-version = "0.2.0"
+version = "0.3.0"
 exec = "bin/tvos-jellyfin"
 color = "#6B4FC8"
 mono = "Je"
