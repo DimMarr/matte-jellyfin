@@ -341,6 +341,8 @@ struct Jellyfin {
     /// What was searched, the films and the shows, as the sections are.
     /// The server's libraries the app shows, as last heard.
     views: Vec<View>,
+    /// The viewer was told this server has none the app can show.
+    told_no_library: bool,
     /// One per section: each library's items, what was searched, and none
     /// for Account.
     libraries: Vec<Library>,
@@ -442,6 +444,7 @@ fn main() {
         users: Vec::new(),
         users_failed: false,
         views: Vec::new(),
+        told_no_library: false,
         libraries: no_libraries(),
         query: String::new(),
         searches: 0,
@@ -719,6 +722,7 @@ impl Jellyfin {
         self.over.clear();
         self.attempt += 1;
         self.views.clear();
+        self.told_no_library = false;
         self.libraries = no_libraries();
         self.nav.sections = 2;
         self.query.clear();
@@ -857,6 +861,9 @@ impl Jellyfin {
                     if let Some(k) = j.views_key() {
                         views_cache::save(&j.views_path(), &k, &v);
                     }
+                    if v.is_empty() && !std::mem::replace(&mut j.told_no_library, true) {
+                        j.app.notify("This server has no film or show library Jellyfin can show here. Search still works.", Tone::Info);
+                    }
                     j.set_views(v);
                 }
                 // Search and Account still work; the libraries come back
@@ -895,17 +902,21 @@ impl Jellyfin {
         // The same section stays focused: a library by its id, Search and
         // Account at the end. The first time, the first library, unless the
         // viewer is already busy elsewhere.
-        let section = match focused {
-            Some(id) => views.iter().position(|v| v.id == id).unwrap_or(0),
-            None if first && !self.nav.in_content => 0,
-            None if on_search => n,
-            None if on_account => n + 1,
-            None => 0,
+        // None: the focused library is gone, or this is the first list.
+        let kept = match focused {
+            Some(id) => views.iter().position(|v| v.id == id),
+            None if first && !self.nav.in_content => None,
+            None if on_search => Some(n),
+            None if on_account => Some(n + 1),
+            None => None,
         };
         self.views = views;
         self.nav.sections = n + 2;
-        if section != self.nav.section {
-            (self.nav.section, self.nav.item, self.nav.in_content, self.nav.on_bar) = (section, 0, false, false);
+        match kept {
+            // The same section, maybe elsewhere in the list: where the
+            // viewer was in it stays.
+            Some(s) => self.nav.section = s,
+            None => (self.nav.section, self.nav.item, self.nav.in_content, self.nav.on_bar) = (0, 0, false, false),
         }
         self.show_sections();
         self.load_section();
@@ -982,10 +993,18 @@ impl Jellyfin {
             },
             move |j, r| {
                 // The search, or the library, asked for.
-                let still = if searching { j.searches == search && j.nav.search() == section } else { j.views.get(section).map(|v| &v.id) == id.as_ref() };
-                if !still {
-                    return;
-                }
+                // Where it is now: the sections may have moved meanwhile.
+                let section = if searching {
+                    if j.searches != search {
+                        return;
+                    }
+                    j.nav.search()
+                } else {
+                    match j.views.iter().position(|v| Some(&v.id) == id.as_ref()) {
+                        Some(i) => i,
+                        None => return,
+                    }
+                };
                 let Some(l) = j.libraries.get_mut(section) else { return };
                 l.loading = false;
                 match r {

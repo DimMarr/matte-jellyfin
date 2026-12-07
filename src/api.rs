@@ -582,8 +582,31 @@ impl Api {
 
     /// The user's libraries the app can show, in the user's order.
     pub fn views(&self) -> Result<Vec<View>, Error> {
-        let l = self.items(&format!("/UserViews?userId={}", self.user_id()))?;
-        Ok(l.items.into_iter().filter_map(|i| Some(View { kind: ViewKind::of(&i.collection_type)?, id: i.id, name: i.name })).collect())
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        #[derive(Default)]
+        struct Entry {
+            id: String,
+            #[serde(deserialize_with = "or_default")]
+            name: String,
+            #[serde(deserialize_with = "or_default")]
+            collection_type: String,
+            /// "CollectionFolder" for a library; "Channel" for a plugin's.
+            #[serde(rename = "Type", deserialize_with = "or_default")]
+            kind: String,
+        }
+        let a: Answer = self.get(&format!("/UserViews?userId={}", self.user_id()))?;
+        Ok(a.items
+            .into_iter()
+            .filter(|e| is_id(&e.id) && (e.kind == "CollectionFolder" || !e.collection_type.is_empty()))
+            .filter_map(|e| Some(View { kind: ViewKind::of(&e.collection_type)?, id: e.id, name: e.name }))
+            .collect())
     }
 
     /// The films or shows of a library, by name, from the `start`th.
@@ -918,13 +941,14 @@ mod tests {
         let (api, rx) = server(
             200,
             r#"{"Items":[
-                {"Id":"a1","Name":"Films","CollectionType":"movies"},
+                {"Id":"a1","Name":"Films","CollectionType":"movies","Type":"CollectionFolder"},
+                {"Id":"a0","Name":"A plugin's channel","Type":"Channel"},
                 {"Id":"a2","Name":"Music","CollectionType":"music"},
                 {"Id":"a3","Name":"Kids' films","CollectionType":"movies"},
                 {"Id":"a4","Name":"Anime","CollectionType":"tvshows"},
                 {"Id":"a5","Name":"Collections","CollectionType":"boxsets"},
                 {"Id":"a6","Name":"Live TV","CollectionType":"livetv"},
-                {"Id":"a7","Name":"Things"}]}"#,
+                {"Id":"a7","Name":"Things","Type":"CollectionFolder"}]}"#,
         );
         let v = api.views().unwrap();
         let got: Vec<(&str, ViewKind)> = v.iter().map(|v| (v.name.as_str(), v.kind)).collect();
