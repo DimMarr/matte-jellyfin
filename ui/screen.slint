@@ -217,6 +217,10 @@ export component JellyfinScreen {
     in property <bool> on-bar; // in the content, on the search bar
     in property <string> query;
     in property <string> sort-text; // how a library is sorted
+    in property <bool> rail; // the letter rail, right of the posters
+    in property <bool> on-rail;
+    in property <int> letter; // focused there, else the focused poster's
+    in property <bool> jumping; // loading up to a letter
     in property <int> focus-index; // in the open list or grid
     in property <int> first;
     in property <[PosterTile]> tiles;
@@ -481,6 +485,36 @@ export component JellyfinScreen {
         font-size: 24px;
         font-weight: 500;
     }
+    // The letter rail, in the margin right of the posters: # then A to Z.
+    if root.place == 1 && root.rail: Rectangle {
+        // Inside the margin the screen keeps clear.
+        x: root.width - Theme.margin-x - self.width;
+        y: 290px;
+        width: 48px;
+        height: root.height - self.y - 30px;
+        property <length> pitch: self.height / 27;
+        for c[i] in ["#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]: Rectangle {
+            property <bool> here: root.letter == i;
+            property <bool> focused: self.here && root.active && root.on-rail;
+            x: (parent.width - self.width) / 2;
+            y: i * parent.pitch + (parent.pitch - self.height) / 2;
+            width: 44px;
+            height: min(parent.pitch, 34px);
+            border-radius: self.height / 2;
+            background: self.focused ? Theme.focus : transparent;
+            // Going there: the letter pulses until its titles are loaded.
+            opacity: self.focused && root.jumping && !Theme.reduce-motion ? 0.65 + 0.35 * cos(animation-tick() / 700ms * 360deg) : 1;
+            Text {
+                text: c;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-family: Theme.ui-font;
+                font-size: 21px;
+                font-weight: parent.here ? 700 : 500;
+                color: parent.focused ? Theme.ground : parent.here ? Theme.text : Theme.text-2;
+            }
+        }
+    }
     // A library's sort, above its posters.
     if root.grid && !root.search: sort-bar := Rectangle {
         property <bool> focused: root.active && root.in-content && root.on-bar;
@@ -562,10 +596,11 @@ export component JellyfinScreen {
         animate scroll-y { duration: Theme.row-scroll; easing: Theme.ease; }
         for t[i] in root.grid ? root.tiles : []: Poster {
             property <int> n: root.first + i;
-            x: 24px + mod(self.n, 5) * 278px;
+            // Narrower with the rail, so it fits in the margin.
+            x: 24px + mod(self.n, 5) * (root.rail ? 262px : 278px);
             y: 24px + floor(self.n / 5) * 452px - parent.scroll-y;
             tile: t;
-            focused: root.active && root.in-content && !root.on-bar && root.focus-index == self.n;
+            focused: root.active && root.in-content && !root.on-bar && !root.on-rail && root.focus-index == self.n;
         }
         for r[i] in root.grid ? [] : root.rows: ListRow {
             x: 24px;

@@ -125,9 +125,72 @@ pub fn save(store: &LocalStorage, sorts: &HashMap<String, Sort>) {
     }
 }
 
+/// The letter rail's marks: `#` (anything before A), then A to Z.
+pub const LETTERS: usize = 27;
+
+/// The rail's mark for `i`.
+pub fn mark(i: usize) -> char {
+    if i == 0 {
+        '#'
+    } else {
+        (b'A' + (i as u8 - 1).min(25)) as char
+    }
+}
+
+/// Where an item is on the rail: by the server's sort name when it sent
+/// one (forced sort names, punctuation dropped), else by its name.
+pub fn item_letter(sort_name: &str, name: &str) -> usize {
+    if sort_name.is_empty() {
+        letter_of(name)
+    } else {
+        match sort_name.trim_start().chars().next().map(|c| c.to_ascii_lowercase()) {
+            Some(c @ 'a'..='z') => (c as u8 - b'a') as usize + 1,
+            _ => 0,
+        }
+    }
+}
+
+/// Where `name` is on the rail, as the server sorts names: without a
+/// leading article ("The Shawshank Redemption" is at S).
+fn letter_of(name: &str) -> usize {
+    let low = name.trim_start().to_lowercase();
+    let rest = ["the ", "a ", "an "].iter().find_map(|a| low.strip_prefix(a)).unwrap_or(&low);
+    match rest.trim_start().chars().next() {
+        Some(c @ 'a'..='z') => (c as u8 - b'a') as usize + 1,
+        _ => 0,
+    }
+}
+
+/// How to count the titles before mark `i` in a library sorted by name:
+/// the filter for `/Items` (None: there are none).
+pub fn before(i: usize, descending: bool) -> Option<String> {
+    match (descending, i) {
+        (false, 0) => None,
+        (false, i) => Some(format!("nameLessThan={}", mark(i))),
+        // Z to A: what sorts after this letter comes first.
+        (true, i) if i + 1 < LETTERS => Some(format!("nameStartsWithOrGreater={}", mark(i + 1))),
+        (true, _) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_are_on_the_rail_by_their_sort_name() {
+        assert_eq!(mark(item_letter("", "The Shawshank Redemption")), 'S');
+        assert_eq!(mark(item_letter("", "an Education")), 'E');
+        assert_eq!(mark(item_letter("", "Arrival")), 'A');
+        assert_eq!(mark(item_letter("", "2001: A Space Odyssey")), '#');
+        assert_eq!(mark(item_letter("", "Él")), '#');
+        assert_eq!(mark(item_letter("salem's lot", "'Salem's Lot")), 'S', "the server's sort name wins");
+        assert_eq!(before(0, false), None);
+        assert_eq!(before(19, false).as_deref(), Some("nameLessThan=S"));
+        assert_eq!(before(19, true).as_deref(), Some("nameStartsWithOrGreater=T"));
+        assert_eq!(before(26, true), None, "Z comes first from Z to A");
+        assert_eq!(before(0, true).as_deref(), Some("nameStartsWithOrGreater=A"));
+    }
 
     #[test]
     fn choosing_a_sort_twice_turns_it_around() {

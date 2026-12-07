@@ -81,7 +81,7 @@ Restart the box: Jellyfin is on Home.
 - **Browsing**: the server's own libraries (films, shows, collections),
   each its own section in your order; seasons and episodes, collections'
   films, with posters, progress bars and watched marks, sorted the way
-  you like each library. Search across all of them.
+  you like each library, with a letter rail to jump through long ones. Search across all of them.
   A show's page resumes it where you are in one press; anything can be
   marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's

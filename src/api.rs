@@ -92,6 +92,9 @@ pub struct Item {
     pub id: String,
     #[serde(deserialize_with = "or_default")]
     pub name: String,
+    /// How the server sorts it by name ("shawshank redemption").
+    #[serde(deserialize_with = "or_default")]
+    pub sort_name: String,
     #[serde(rename = "Type")]
     pub kind: Kind,
     #[serde(deserialize_with = "or_default")]
@@ -612,15 +615,29 @@ impl Api {
     /// The films or shows of a library, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
     // would put the collection.
-    pub fn library(&self, view: &View, start: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
+    pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
         self.items(&format!(
             "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&{}\
-             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
+             &startIndex={start}&limit={limit}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
             self.user_id(),
             view.id,
             view.kind.types(),
             sort.query()
         ))
+    }
+
+    /// How many titles of a library sorted by name come before letter `i`
+    /// of the rail (`sort::LETTERS`): where it starts in the grid.
+    pub fn letter_index(&self, view: &View, i: usize, descending: bool) -> Result<usize, Error> {
+        let Some(filter) = crate::sort::before(i, descending) else { return Ok(0) };
+        Ok(self
+            .items(&format!(
+                "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{filter}&limit=0",
+                self.user_id(),
+                view.id,
+                view.kind.types(),
+            ))?
+            .total)
     }
 
     /// The films of a collection, by release.
@@ -860,7 +877,7 @@ mod tests {
                "TotalRecordCount":7}"#,
         );
         let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
-        let got = api.library(&films, 100, Default::default()).unwrap();
+        let got = api.library(&films, 100, PAGE, Default::default()).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));

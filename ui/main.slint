@@ -21,6 +21,10 @@ export component JellyfinWindow inherits Window {
     in property <int> section-kind; // 0 a library, 1 search, 2 account
     in property <bool> in-content;
     in property <bool> on-bar;
+    in property <bool> rail;
+    in property <bool> on-rail;
+    in property <int> letter;
+    in property <bool> jumping;
     in property <string> query;
     in property <string> sort-text;
     in property <int> focus-index;
@@ -60,6 +64,10 @@ export component JellyfinWindow inherits Window {
         section-kind: root.section-kind;
         in-content: root.in-content;
         on-bar: root.on-bar;
+        rail: root.rail;
+        on-rail: root.on-rail;
+        letter: root.letter;
+        jumping: root.jumping;
         query: root.query;
         sort-text: root.sort-text;
         focus-index: root.focus-index;

@@ -48,6 +48,9 @@ const SETUP_ROW: f32 = 120.0;
 const POSTER: (u32, u32) = (320, 480);
 /// About 460 kB each.
 const POSTERS_KEPT: usize = 80;
+/// The most titles a jump to a letter loads at once.
+const JUMP_MAX: usize = 1000;
+use api::PAGE;
 /// Posters asked for and not loaded yet, newest first; more are forgotten
 /// (asked again if they come back on screen).
 const POSTERS_QUEUED: usize = 40;
@@ -81,6 +84,8 @@ struct Library {
     total: usize,
     loading: bool,
     error: Option<String>,
+    /// A letter of the rail starts there: loading up to it.
+    want: Option<usize>,
 }
 
 /// A film, show, season or episode opened over the library.
@@ -352,6 +357,8 @@ struct Jellyfin {
     libraries: Vec<Library>,
     /// What is searched; empty before the first search.
     query: String,
+    /// The remote's key is held.
+    held: bool,
     /// Counts the sorts chosen: answers for an older one are dropped.
     sortings: u64,
     /// How each library is sorted, by its id.
@@ -457,6 +464,7 @@ fn main() {
         users: Vec::new(),
         users_failed: false,
         views: Vec::new(),
+        held: false,
         sortings: 0,
         sorts: sort::load(app.data_dir(), app.local_storage()),
         told_no_library: false,
@@ -756,7 +764,11 @@ impl Jellyfin {
                     self.play_id(id.to_string());
                 }
             }
-            Event::Action { action, .. } => self.action(action),
+            Event::Action { action, repeat } => {
+                self.held = repeat;
+                self.action(action);
+                self.held = false;
+            }
             Event::Preferences(p) => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_reduce_motion(p.reduce_motion);
@@ -792,6 +804,10 @@ impl Jellyfin {
                 Step::Exit => self.app.close(),
                 Step::Do(e) => self.effect(e),
             }
+        }
+        // A jump lasts while the viewer waits on the rail.
+        if !self.nav.on_rail || self.place() != Place::Library {
+            self.libraries.iter_mut().for_each(|l| l.want = None);
         }
         self.reconcile();
     }
@@ -933,6 +949,55 @@ impl Jellyfin {
         self.load_section();
     }
 
+    /// The letter rail, when the library in front is sorted by name: the
+    /// focused poster's letter.
+    fn rail(&self) -> Option<usize> {
+        let l = self.libraries.get(self.nav.section)?;
+        self.views.get(self.nav.section)?;
+        if self.place() != Place::Library || self.sort().by != sort::By::Name || l.items.is_empty() {
+            return None;
+        }
+        Some(l.items.get(self.nav.item).map(|i| sort::item_letter(&i.sort_name, &i.name)).unwrap_or(0))
+    }
+
+    /// OK on letter `i` of the rail: its first title, once loaded that far.
+    fn jump(&mut self, i: usize) {
+        let Some(view) = self.views.get(self.nav.section).cloned() else { return };
+        let (descending, sortings) = (self.sort().descending, self.sortings);
+        let id = view.id.clone();
+        self.ask(
+            move |api| api.letter_index(&view, i, descending),
+            move |j, r| match r {
+                Ok(at) => {
+                    let Some(s) = j.views.iter().position(|v| v.id == id) else { return };
+                    // Still on that letter, there: else it was given up.
+                    if s != j.nav.section || !j.nav.on_rail || j.nav.letter != i || j.sortings != sortings {
+                        return;
+                    }
+                    let Some(l) = j.libraries.get_mut(s) else { return };
+                    l.want = Some(at);
+                    j.landed();
+                    j.load_section();
+                    j.sync();
+                }
+                Err(e) => j.app.notify(explain(&e), Tone::Info),
+            },
+        );
+    }
+
+    /// A jump's title is loaded: the focus goes to it.
+    fn landed(&mut self) {
+        let Some(l) = self.libraries.get_mut(self.nav.section) else { return };
+        let Some(at) = l.want else { return };
+        let end = l.next.is_some_and(|n| n >= l.total);
+        if at < l.items.len() || end && !l.loading {
+            l.want = None;
+            if !l.items.is_empty() {
+                (self.nav.item, self.nav.on_rail) = (at.min(l.items.len() - 1), false);
+            }
+        }
+    }
+
     /// How the library in front is sorted.
     fn sort(&self) -> sort::Sort {
         self.views.get(self.nav.section).and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
@@ -1011,16 +1076,18 @@ impl Jellyfin {
         if l.loading || l.error.is_some() || l.next.is_some_and(|n| n >= l.total) {
             return;
         }
-        if l.next.is_some() && item + 4 * COLUMNS < l.items.len() {
+        if l.next.is_some() && item.max(l.want.unwrap_or(0)) + 4 * COLUMNS < l.items.len() {
             return;
         }
         l.loading = true;
+        // On the way to a letter: all the way in one go.
+        let limit = l.want.map_or(PAGE, |w| (w + 4 * COLUMNS).saturating_sub(start).clamp(PAGE, JUMP_MAX));
         let id = view.as_ref().map(|v| v.id.clone());
         let (sort, sortings) = (self.sort(), self.sortings);
         self.ask(
             move |api| match (query, view) {
                 (Some(q), _) => api.search(&q, start),
-                (None, Some(v)) => api.library(&v, start, sort),
+                (None, Some(v)) => api.library(&v, start, limit, sort),
                 (None, None) => Ok(Items::default()),
             },
             move |j, r| {
@@ -1067,10 +1134,17 @@ impl Jellyfin {
                         if found && j.nav.on_search() && j.nav.on_bar {
                             (j.nav.on_bar, j.nav.item) = (false, 0);
                         }
+                        // On the way to a letter of the rail: further.
+                        if l.want.is_some() && section == j.nav.section && j.nav.on_rail && j.place() == Place::Library {
+                            j.landed();
+                            j.load_section();
+                            j.sync();
+                        }
                     }
                     Err(e) => {
                         let why = explain(&e);
                         l.error = Some(why.clone());
+                        l.want = None;
                         // The list itself has no room to say so.
                         if !l.items.is_empty() {
                             j.app.notify(why, Tone::Info);
@@ -1661,7 +1735,7 @@ impl Jellyfin {
             (Place::Library, Some(l)) if !account => l.items.len(),
             _ => self.rows().len(),
         };
-        Counts { place, items }
+        Counts { place, items, rail: self.rail(), held: self.held }
     }
 
     // --------------------------------------------------------- effects ----
@@ -1684,6 +1758,7 @@ impl Jellyfin {
                 self.nav.row = at;
             }
             Effect::Sort => {}
+            Effect::Jump(i) => self.jump(i),
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent => {
                 self.pages.pop();
@@ -2294,6 +2369,11 @@ impl Jellyfin {
         });
         ui.set_in_content(self.nav.in_content);
         ui.set_on_bar(self.nav.on_bar);
+        let rail = self.rail();
+        ui.set_rail(rail.is_some());
+        ui.set_on_rail(self.nav.on_rail);
+        ui.set_letter(if self.nav.on_rail { self.nav.letter } else { rail.unwrap_or(0) } as i32);
+        ui.set_jumping(self.libraries.get(self.nav.section).is_some_and(|l| l.want.is_some()));
         ui.set_query(self.query.as_str().into());
         let s = self.sort();
         ui.set_sort_text(format!("{} · {}", s.by.label(), s.order()).into());
