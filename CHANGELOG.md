@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The sign-in and Home's *Next up* stills are kept in TV OS's
+  LocalStorage, the player's posters in its CacheStorage, which TV OS may
+  empty when it needs room (Settings > Apps > Jellyfin shows both and can
+  clear them). The sign-in of an earlier version is moved over: nobody is
+  signed out by the update.
+
 ## [0.2.0] - 2026-12-06
 
 ### Changed

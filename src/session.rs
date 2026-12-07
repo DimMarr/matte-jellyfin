@@ -1,23 +1,47 @@
-//! The session in the app's data folder: readable by its owner only (it
-//! holds the access token), written whole or not at all.
+//! The session in the app's LocalStorage (docs/apps/storage.md in TV OS):
+//! kept until the app is removed, written whole or not at all, readable
+//! by the app alone (it holds the access token).
 
 use crate::api::{Account, Server, Session};
-use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use tvos_app::LocalStorage;
+
+/// The session's key in LocalStorage.
+const KEY: &str = "session";
+/// Where the session was before LocalStorage, in the app's data folder.
+const OLD_FILE: &str = "jellyfin.json";
 
 impl Session {
-    /// The saved one, or a new one (a missing or damaged file).
-    pub fn load(path: &Path) -> Self {
-        match std::fs::read(path) {
-            Ok(b) => match serde_json::from_slice(&b) {
-                Ok(s) => return s,
-                Err(e) => log::warn!("jellyfin: {}: {e}; sign in again", path.display()),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => log::warn!("jellyfin: {}: {e}", path.display()),
+    /// The saved one, or a new one (none yet, or a damaged one).
+    pub fn load(store: &LocalStorage) -> Self {
+        match store.get_json(KEY) {
+            Ok(Some(s)) => return s,
+            Ok(None) => {}
+            Err(e) => log::warn!("jellyfin: the saved session: {e}; sign in again"),
         }
         Self { device_id: device_id(), server: None, user: None, others: vec![] }
+    }
+
+    /// Move a session saved by a version before LocalStorage
+    /// (`<data>/jellyfin.json`) into `store`, so updating doesn't sign
+    /// the viewer out. One already in `store` wins.
+    pub fn migrate(data_dir: &Path, store: &LocalStorage) {
+        let old = data_dir.join(OLD_FILE);
+        let Ok(b) = std::fs::read(&old) else { return };
+        if !store.contains(KEY) {
+            match serde_json::from_slice::<Session>(&b) {
+                Ok(s) => {
+                    if let Err(e) = s.save(store) {
+                        // Kept where it was: read again next time.
+                        return log::warn!("jellyfin: can't move the session to local storage: {e}");
+                    }
+                }
+                Err(e) => log::warn!("jellyfin: {}: {e}; sign in again", old.display()),
+            }
+        }
+        let _ = std::fs::remove_file(&old);
     }
 
     /// Use `server`, the one in use kept aside with its sign-in. A server
@@ -48,22 +72,14 @@ impl Session {
         };
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let data = serde_json::to_vec_pretty(self)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    pub fn save(&self, store: &LocalStorage) -> std::io::Result<()> {
+        store.set_json(KEY, self)?;
+        // The file alone, not the folder: Home reads the Next up stills
+        // next to it.
+        match store.path(KEY)? {
+            Some(path) => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)),
+            None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the session, just saved")),
         }
-        let tmp = path.with_extension("json.tmp");
-        // Made afresh, so its mode is ours.
-        let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-        f.write_all(&data)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        if let Some(d) = path.parent().and_then(|d| std::fs::File::open(d).ok()) {
-            let _ = d.sync_all();
-        }
-        Ok(())
     }
 }
 
@@ -80,7 +96,6 @@ pub fn device_id() -> String {
 mod tests {
     use super::*;
     use crate::api::User;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn servers_keep_their_sign_in() {
@@ -103,17 +118,34 @@ mod tests {
 
     #[test]
     fn saved_privately_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-{}", std::process::id()));
-        let path = dir.join("jellyfin.json");
-        let mut s = Session::load(&path);
+        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-session-{}", std::process::id()));
+        let store = LocalStorage::new(dir.join("local-storage"));
+        let mut s = Session::load(&store);
         assert_eq!((s.device_id.len(), &s.server), (32, &None));
         s.server = Some(Server { url: "http://nas:8096".into(), name: "Den".into() });
         s.user = Some(User { id: "ab".into(), name: "Ana".into(), token: "t".into() });
-        s.save(&path).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(Session::load(&path) == s);
-        std::fs::write(&path, "{").unwrap();
-        assert_eq!(Session::load(&path).user, None, "a damaged file: signed out");
+        s.save(&store).unwrap();
+        let path = store.path(KEY).unwrap().unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(Session::load(&store) == s);
+        store.set(KEY, "{").unwrap();
+        assert_eq!(Session::load(&store).user, None, "a damaged one: signed out");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_session_from_before_local_storage_is_kept() {
+        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = LocalStorage::new(dir.join("local-storage"));
+        std::fs::write(dir.join(OLD_FILE), r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();
+        Session::migrate(&dir, &store);
+        let s = Session::load(&store);
+        assert_eq!((s.device_id.as_str(), s.user.map(|u| u.name)), ("d", Some("ana".into())));
+        assert!(!dir.join(OLD_FILE).exists(), "moved, not copied");
+        // Nothing to move: nothing changes.
+        Session::migrate(&dir, &store);
+        assert_eq!(Session::load(&store).device_id, "d");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

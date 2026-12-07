@@ -5,43 +5,39 @@
 
 use crate::api::{Api, Details, Item, Kind};
 use std::path::{Path, PathBuf};
-use tvos_app::{Chapter, PlayAbout};
+use tvos_app::{CacheStorage, Chapter, PlayAbout};
 
 /// The poster the player shows, 2:3, at twice its size on the stage.
 const POSTER: (u32, u32) = (416, 624);
 /// Actors named in the About panel, in the server's order.
 const STARRING: usize = 3;
 
-/// Where the poster of what plays is kept: one at a time.
-pub fn dir(data: &Path) -> PathBuf {
-    data.join("playing")
+/// Where the player's posters were kept before CacheStorage, in the data
+/// folder: removed at start.
+pub const OLD_DIR: &str = "playing";
+
+/// The key of an item's poster for the player in the cache.
+fn key(id: &str) -> String {
+    format!("player-poster/{id}")
 }
 
-/// The item's details and its poster in `dir` (on a worker thread). The
+/// The item's details and its poster, kept in the app's cache (on a worker
+/// thread): the system may take it away, and it is fetched again then. The
 /// poster is best effort: without it, About shows the rest.
-pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<(Details, Option<PathBuf>), tvos_http::Error> {
+pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<(Details, Option<PathBuf>), tvos_http::Error> {
     let details = api.details(&item.id)?;
     let poster = if item.has_poster() {
-        let _ = std::fs::create_dir_all(dir);
-        let path = dir.join(format!("{}.jpg", item.id));
-        // The last title's poster goes.
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for e in entries.flatten() {
-                if e.path() != path {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-        }
-        if path.exists() {
-            Some(path)
-        } else {
-            match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| std::fs::write(&path, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
-                Ok(()) => Some(path),
+        let key = key(&item.id);
+        match cache.path(&key) {
+            Ok(Some(path)) => Some(path),
+            _ => match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
+                // The path the shell reads it from.
+                Ok(()) => cache.path(&key).ok().flatten(),
                 Err(e) => {
                     log::info!("jellyfin: no poster for the player: {e}");
                     None
                 }
-            }
+            },
         }
     } else {
         None
