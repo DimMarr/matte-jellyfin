@@ -8,6 +8,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A library can be sorted by name, date added, release date, rating,
+  runtime or at random, from the *Sort* bar above its posters (Up from
+  the first row). OK on the sort in use turns it around. Each library
+  keeps its own sort on this box.
 - When an episode plays to the end, the next one (the next season's
   first after a season's last) starts after a 10-second countdown that
   shows what it is: *Play now* starts it at once, *Cancel* or Back stays
