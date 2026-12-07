@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Subtitle files next to the video (`.srt`, `.ass`, `.vtt`) are offered
+  in the player's Subtitles panel with the file's own tracks; a forced
+  or default one is picked as the server says.
+- *Skip intro*, *Skip recap*, *Skip credits*… while playing through a
+  part the server knows (Jellyfin 10.10's media segments, from its own
+  detection or the Intro Skipper plugin): OK jumps to its end. Older
+  servers have none, so no button.
 - A letter rail (# A–Z) right of a library sorted by name: Right from
   a row's last poster reaches it on that poster's letter, OK goes to
   the first title of the letter chosen. Holding Up or Down moves a

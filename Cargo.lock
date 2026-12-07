@@ -4075,7 +4075,7 @@ dependencies = [
 [[package]]
 name = "tvos-app"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "fontique",
  "libc",
@@ -4092,7 +4092,7 @@ dependencies = [
 [[package]]
 name = "tvos-app-build"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "slint-build",
 ]
@@ -4100,7 +4100,7 @@ dependencies = [
 [[package]]
 name = "tvos-http"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "log",
  "rustls",
@@ -4110,7 +4110,7 @@ dependencies = [
 [[package]]
 name = "tvos-ipc"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "libc",
  "log",
@@ -4138,7 +4138,7 @@ dependencies = [
 [[package]]
 name = "tvos-storage"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "libc",
  "log",
@@ -4149,7 +4149,7 @@ dependencies = [
 [[package]]
 name = "tvos-watch"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=6fcb02041556ffe7a5d989f1a1e4b399c241cb40#6fcb02041556ffe7a5d989f1a1e4b399c241cb40"
+source = "git+https://github.com/DimMarr/tvos?rev=92bccfc77426de7a109725017527b00768e356eb#92bccfc77426de7a109725017527b00768e356eb"
 dependencies = [
  "libc",
  "log",
