@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
+use tvos_app::LocalStorage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum By {
@@ -99,17 +100,28 @@ impl Sort {
     }
 }
 
-/// Each library's sort, by its id.
-pub fn load(path: &Path) -> HashMap<String, Sort> {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// Their key in LocalStorage.
+const KEY: &str = "sort";
+/// Where they were kept before LocalStorage, in the data folder.
+const OLD_FILE: &str = "sort.json";
+
+/// Each library's sort, by its id. Those of a version before LocalStorage
+/// (`<data>/sort.json`) are moved into `store` first.
+pub fn load(data_dir: &Path, store: &LocalStorage) -> HashMap<String, Sort> {
+    let old = data_dir.join(OLD_FILE);
+    if let Ok(b) = std::fs::read(&old) {
+        let moved = store.contains(KEY) || store.set(KEY, b).is_ok();
+        if moved {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+    store.get_json(KEY).ok().flatten().unwrap_or_default()
 }
 
 /// Keep them; best effort.
-pub fn save(path: &Path, sorts: &HashMap<String, Sort>) {
-    let Ok(b) = serde_json::to_vec(sorts) else { return };
-    let tmp = path.with_extension("tmp");
-    if let Err(e) = std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, path)) {
-        log::warn!("jellyfin: {}: {e}", path.display());
+pub fn save(store: &LocalStorage, sorts: &HashMap<String, Sort>) {
+    if let Err(e) = store.set_json(KEY, sorts) {
+        log::warn!("jellyfin: can't keep the sorts: {e}");
     }
 }
 
@@ -198,13 +210,17 @@ mod tests {
     #[test]
     fn sorts_are_kept_per_library() {
         let dir = std::env::temp_dir().join(format!("jf-sort-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("sort.json");
+        let store = LocalStorage::new(dir.join("local-storage"));
+        assert!(load(&dir, &store).is_empty());
         let mut m = HashMap::new();
         m.insert("lib1".to_string(), Sort::new(By::Rating));
-        save(&path, &m);
-        assert_eq!(load(&path), m);
-        assert!(load(&dir.join("none.json")).is_empty());
+        save(&store, &m);
+        assert_eq!(load(&dir, &store), m);
+        // From a version before LocalStorage: moved over.
+        let _ = store.remove(KEY);
+        std::fs::write(dir.join(OLD_FILE), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(load(&dir, &store), m);
+        assert!(!dir.join(OLD_FILE).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
