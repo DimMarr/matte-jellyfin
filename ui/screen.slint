@@ -250,7 +250,8 @@ export component JellyfinScreen {
     in property <bool> error; // what empty-text is
     in property <string> code;
     in property <int> step; // of the setup: 1 server, 2 sign in
-    in property <image> logo;
+    in property <image> logo; // at 420px, the size it is drawn at
+    in property <image> logo-small; // at 64px
     // Over the app: the next episode, counted down.
     in property <bool> up-next;
     in property <int> countdown; // seconds left
@@ -418,7 +419,7 @@ export component JellyfinScreen {
             Image {
                 width: 64px;
                 height: 64px;
-                source: root.logo;
+                source: root.logo-small;
             }
             Text {
                 text: "Jellyfin";

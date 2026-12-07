@@ -123,10 +123,11 @@ this app as an installed app:
 
 ```sh
 cargo build
-mkdir -p ~/tvos-apps/dev.dimmarr.jellyfin/bin
-cp app.toml jellyfin-tile.png ~/tvos-apps/dev.dimmarr.jellyfin/
-cp target/debug/tvos-jellyfin ~/tvos-apps/dev.dimmarr.jellyfin/bin/
-cd ../tvos && TVOS_APPS_DIRS=$PWD/src/apps:$HOME/tvos-apps just run-desktop
+app=../tvos/target-data/apps/dev.dimmarr.jellyfin
+mkdir -p $app/bin
+cp app.toml jellyfin-tile.png jellyfin-icon.png $app/
+cp target/debug/tvos-jellyfin $app/bin/
+cd ../tvos && just run-desktop
 ```
 
 Or on its own, headless, with the made-up server:
