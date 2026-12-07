@@ -8,6 +8,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A letter rail (# A–Z) right of a library sorted by name: Right from
+  a row's last poster reaches it on that poster's letter, OK goes to
+  the first title of the letter chosen. Holding Up or Down moves a
+  screen of posters at a time.
 - A library can be sorted by name, date added, release date, rating,
   runtime or at random, from the *Sort* bar above its posters (Up from
   the first row). OK on the sort in use turns it around. Each library
