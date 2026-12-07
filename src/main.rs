@@ -375,6 +375,8 @@ struct Jellyfin {
     ui: slint::Weak<JellyfinWindow>,
     nav: Nav,
     session: Session,
+    /// Where the session is kept, only the app can read it.
+    private: tvos_app::LocalStorage,
     http: Client,
     /// Bumped when the server, the user or what is open changes: answers
     /// to older requests are dropped.
@@ -489,7 +491,8 @@ fn main() {
     ui.set_home_heads(ModelRc::from(m_heads.clone()));
     ui.set_home_cards(ModelRc::from(m_home.clone()));
     ui.set_rows(ModelRc::from(m_rows.clone()));
-    Session::migrate(app.data_dir(), app.local_storage());
+    let private = session::private_store(app.local_storage());
+    Session::migrate(app.data_dir(), &private);
     // Posters and stills were kept in the data folder before LocalStorage
     // and CacheStorage: fetched again where they belong now.
     for old in [playing::OLD_DIR, next_up::OLD_DIR] {
@@ -500,7 +503,8 @@ fn main() {
         app: app.clone(),
         ui: ui.as_weak(),
         nav: Nav::default(),
-        session: Session::load(app.local_storage()),
+        session: Session::load(&private),
+        private,
         http: Client::default(),
         epoch: 0,
         busy: false,
@@ -894,7 +898,7 @@ impl Jellyfin {
     }
 
     fn save(&mut self) {
-        if let Err(e) = self.session.save(self.app.local_storage()) {
+        if let Err(e) = self.session.save(&self.private) {
             log::error!("jellyfin: can't save the session: {e}");
             self.app.notify("Jellyfin couldn't save your sign-in. Try again.", Tone::Warning);
         }
