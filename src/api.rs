@@ -732,6 +732,15 @@ impl Api {
         self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1", self.user_id()))
     }
 
+    /// Next up for Home's row: without episodes left in the middle, which
+    /// Continue watching has.
+    pub fn next_up_unstarted(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Shows/NextUp?userId={}&limit={limit}&enableResumable=false&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     /// Where to pick a show up: the episode left in the middle, else the
     /// one after the last watched, else the first (Jellyfin's Next up for
     /// one show). None when every episode was watched.

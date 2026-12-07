@@ -82,7 +82,14 @@ struct Home {
     loading: bool,
     /// Asked once: an empty Home is then really empty.
     loaded: bool,
+    /// Something changed while it was loading: ask again after.
+    stale: bool,
+    /// When it was last asked for, so passing over it doesn't ask again.
+    asked: Option<Instant>,
 }
+
+/// Home isn't asked again sooner when focus passes over it.
+const HOME_FRESH: Duration = Duration::from_secs(30);
 
 /// A row of Home.
 struct Shelf {
@@ -893,6 +900,9 @@ impl Jellyfin {
     /// The app has started: a fresh look at the server.
     fn launched(&mut self) {
         self.epoch += 1;
+        // Answers of before are dropped: Home is asked again, showing what
+        // it had meanwhile.
+        (self.home.loading, self.home.loaded, self.home.stale) = (false, false, false);
         self.busy = false;
         // A title's details asked for before are dropped with the rest.
         self.starting = false;
@@ -988,6 +998,10 @@ impl Jellyfin {
             None => (self.nav.section, self.nav.item, self.nav.in_content, self.nav.on_bar) = (0, 0, false, false),
         }
         self.show_sections();
+        // Home has a row per library.
+        if self.home.loaded || self.home.loading {
+            self.load_home();
+        }
         self.load_section();
     }
 
@@ -1056,31 +1070,51 @@ impl Jellyfin {
 
     /// Home's rows again; what it shows stays until they come.
     fn load_home(&mut self) {
-        if self.home.loading || self.session.user.is_none() {
+        if self.session.user.is_none() {
             return;
         }
-        self.home.loading = true;
+        if self.home.loading {
+            self.home.stale = true;
+            return;
+        }
+        (self.home.loading, self.home.asked) = (true, Some(Instant::now()));
         let views: Vec<View> = self.views.iter().filter(|v| v.kind != ViewKind::Home).cloned().collect();
         self.ask(
             move |api| {
-                let mut rows = vec![
-                    Shelf { title: "Continue watching".into(), kind: ShelfKind::Resume, items: api.resume(SHELF)?.items },
-                    Shelf { title: "Next up".into(), kind: ShelfKind::NextUp, items: api.next_up(SHELF)?.items },
-                ];
-                for v in &views {
-                    // A library that fails leaves only its own row out.
-                    match api.latest(v, SHELF) {
-                        Ok(items) => rows.push(Shelf { title: format!("Recently added in {}", v.name), kind: ShelfKind::Latest, items }),
-                        Err(e) => log::info!("jellyfin: latest in a library: {}", explain(&e)),
+                // A row that fails is only left out; Home fails if all do.
+                let mut rows = Vec::new();
+                let mut failed = None;
+                let mut add = |title: String, kind, r: Result<Vec<Item>, Error>| match r {
+                    Ok(items) => rows.push(Shelf { title, kind, items }),
+                    Err(e) => {
+                        log::info!("jellyfin: Home, {title}: {}", explain(&e));
+                        failed = Some(e);
                     }
+                };
+                add("Continue watching".into(), ShelfKind::Resume, api.resume(SHELF).map(|i| i.items));
+                add("Next up".into(), ShelfKind::NextUp, api.next_up_unstarted(SHELF).map(|i| i.items));
+                for v in &views {
+                    add(format!("Recently added in {}", v.name), ShelfKind::Latest, api.latest(v, SHELF));
                 }
-                Ok(rows)
+                match failed {
+                    Some(e) if rows.is_empty() => Err(e),
+                    _ => Ok(rows),
+                }
             },
             |j, r| {
                 j.home.loading = false;
                 match r {
                     Ok(rows) => {
-                        j.home.rows = rows.into_iter().filter(|r| !r.items.is_empty()).collect();
+                        let rows: Vec<Shelf> = rows.into_iter().filter(|r| !r.items.is_empty()).collect();
+                        // Focus stays on the same row, by name, and each row
+                        // on its card, though rows came or went.
+                        let titles: Vec<&str> = j.home.rows.iter().map(|r| r.title.as_str()).collect();
+                        let cols: HashMap<&str, usize> = titles.iter().copied().zip(j.nav.home_cols.iter().copied()).collect();
+                        let focused = titles.get(j.nav.home_row).copied();
+                        let row = focused.and_then(|t| rows.iter().position(|r| r.title == t)).unwrap_or(0);
+                        let new_cols: Vec<usize> = rows.iter().map(|r| cols.get(r.title.as_str()).copied().unwrap_or(0)).collect();
+                        (j.nav.home_row, j.nav.home_cols) = (row, new_cols);
+                        j.home.rows = rows;
                         j.home.loaded = true;
                     }
                     Err(e) if !j.home.loaded => {
@@ -1088,6 +1122,9 @@ impl Jellyfin {
                         j.app.notify(format!("Jellyfin couldn't fetch Home. {}", explain(&e)), Tone::Info);
                     }
                     Err(e) => log::warn!("jellyfin: Home: {}", explain(&e)),
+                }
+                if std::mem::take(&mut j.home.stale) {
+                    j.load_home();
                 }
             },
         );
@@ -1858,7 +1895,9 @@ impl Jellyfin {
         match e {
             Effect::Section(_) if self.on_home() => {
                 self.scroll = 0.0;
-                self.load_home();
+                if self.home.asked.is_none_or(|t| t.elapsed() > HOME_FRESH) {
+                    self.load_home();
+                }
             }
             Effect::Section(_) => {
                 self.scroll = 0.0;
