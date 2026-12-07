@@ -1,6 +1,9 @@
 //! The session in the app's LocalStorage (docs/apps/storage.md in TV OS):
-//! kept until the app is removed, written whole or not at all, readable
-//! by the app alone (it holds the access token).
+//! kept until the app is removed, written whole or not at all. It holds
+//! the access token, so it has a store of its own in a folder only the app
+//! can open ([`private_store`]): the file is never readable by others, not
+//! even while it is written. The rest of LocalStorage stays readable, as
+//! Home reads the Next up stills in it.
 
 use crate::api::{Account, Server, Session};
 use std::io::Read;
@@ -8,8 +11,23 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tvos_app::LocalStorage;
 
-/// The session's key in LocalStorage.
+/// The session's key in its store.
 const KEY: &str = "session";
+/// The private store's folder, in LocalStorage's.
+const PRIVATE_DIR: &str = "private";
+
+/// The store the session is kept in: a folder of LocalStorage's that only
+/// the app can open (0700), made so before anything goes in it. Values are
+/// written into their folder first, so they are private from the start.
+pub fn private_store(local: &LocalStorage) -> LocalStorage {
+    let dir = local.dir().join(PRIVATE_DIR);
+    let made = std::fs::create_dir_all(&dir).and_then(|_| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)));
+    if let Err(e) = made {
+        // Saving then fails: the viewer is told, nothing is written elsewhere.
+        log::error!("jellyfin: can't make the session's folder private: {e}");
+    }
+    LocalStorage::new(dir)
+}
 /// Where the session was before LocalStorage, in the app's data folder.
 const OLD_FILE: &str = "jellyfin.json";
 
@@ -72,14 +90,13 @@ impl Session {
         };
     }
 
+    /// Save it in `store`, which must be [`private_store`]'s.
     pub fn save(&self, store: &LocalStorage) -> std::io::Result<()> {
-        store.set_json(KEY, self)?;
-        // The file alone, not the folder: Home reads the Next up stills
-        // next to it.
-        match store.path(KEY)? {
-            Some(path) => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)),
-            None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the session, just saved")),
+        let private = std::fs::metadata(store.dir()).map(|m| m.permissions().mode() & 0o077 == 0)?;
+        if !private {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the session's folder isn't private"));
         }
+        store.set_json(KEY, self)
     }
 }
 
@@ -119,14 +136,17 @@ mod tests {
     #[test]
     fn saved_privately_and_read_back() {
         let dir = std::env::temp_dir().join(format!("tvos-jellyfin-session-{}", std::process::id()));
-        let store = LocalStorage::new(dir.join("local-storage"));
+        let store = private_store(&LocalStorage::new(dir.join("local-storage")));
         let mut s = Session::load(&store);
         assert_eq!((s.device_id.len(), &s.server), (32, &None));
         s.server = Some(Server { url: "http://nas:8096".into(), name: "Den".into() });
         s.user = Some(User { id: "ab".into(), name: "Ana".into(), token: "t".into() });
         s.save(&store).unwrap();
-        let path = store.path(KEY).unwrap().unwrap();
-        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(store.dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        let open = LocalStorage::new(dir.join("open"));
+        std::fs::create_dir_all(open.dir()).unwrap();
+        std::fs::set_permissions(open.dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(s.save(&open).is_err(), "never in a folder others can read");
         assert!(Session::load(&store) == s);
         store.set(KEY, "{").unwrap();
         assert_eq!(Session::load(&store).user, None, "a damaged one: signed out");
@@ -137,7 +157,7 @@ mod tests {
     fn a_session_from_before_local_storage_is_kept() {
         let dir = std::env::temp_dir().join(format!("tvos-jellyfin-migrate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let store = LocalStorage::new(dir.join("local-storage"));
+        let store = private_store(&LocalStorage::new(dir.join("local-storage")));
         std::fs::write(dir.join(OLD_FILE), r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();
         Session::migrate(&dir, &store);
         let s = Session::load(&store);
