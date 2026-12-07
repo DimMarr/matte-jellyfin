@@ -123,6 +123,45 @@ component Poster {
     }
 }
 
+// The countdown before the next episode: a ring that fills as time goes.
+// Drawn only with motion on; the seconds are said in words beside it.
+component CountdownRing {
+    in property <float> progress; // 0 at the start, 1 when it plays
+    width: 56px;
+    height: 56px;
+    property <float> p: max(0.001, min(0.999, root.progress));
+    animate p { duration: 100ms; easing: linear; }
+    property <angle> a: 360deg * root.p;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 56;
+        viewbox-height: 56;
+        stroke: Theme.surface-3;
+        stroke-width: 5px;
+        MoveTo { x: 28; y: 3; }
+        ArcTo { x: 28; y: 53; radius-x: 25; radius-y: 25; sweep: true; }
+        ArcTo { x: 28; y: 3; radius-x: 25; radius-y: 25; sweep: true; }
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 56;
+        viewbox-height: 56;
+        stroke: Theme.accent;
+        stroke-width: 5px;
+        MoveTo { x: 28; y: 3; }
+        ArcTo {
+            x: 28 + 25 * sin(root.a);
+            y: 28 - 25 * cos(root.a);
+            radius-x: 25;
+            radius-y: 25;
+            large-arc: root.a > 180deg;
+            sweep: true;
+        }
+    }
+}
+
 // One step of the setup: done, current or to come.
 component Step {
     in property <int> number;
@@ -191,16 +230,22 @@ export component JellyfinScreen {
     in property <string> code;
     in property <int> step; // of the setup: 1 server, 2 sign in
     in property <image> logo;
+    // Over the app: the next episode, counted down.
+    in property <bool> up-next;
+    in property <int> countdown; // seconds left
+    in property <float> countdown-progress;
+    in property <bool> has-still;
+    in property <image> still;
     width: 1920px;
     height: 1080px;
 
-    property <bool> setup: root.place == 0 || root.place == 3;
+    property <bool> setup: (root.place == 0 || root.place == 3) && !root.up-next;
     property <length> row-pitch: root.setup ? 120px : 96px;
     property <bool> grid: root.place == 1 && root.section < 3;
     property <bool> search: root.place == 1 && root.section == 0;
     // Where the list or the grid starts.
-    property <length> left: root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
-    property <length> top: root.place == 2 ? 430px : root.search ? 280px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
+    property <length> left: root.up-next ? 96px + 880px + 80px : root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
+    property <length> top: root.up-next ? 560px : root.place == 2 ? 430px : root.search ? 280px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
     property <length> list-width: 1920px - root.left - Theme.margin-x;
 
     Breadcrumb {
@@ -288,6 +333,57 @@ export component JellyfinScreen {
         }
     }
 
+    // The next episode: its still, what it is, and when it starts.
+    if root.up-next: Rectangle {
+        x: Theme.margin-x;
+        y: 170px;
+        width: 880px;
+        height: 495px;
+        border-radius: Theme.radius-tile;
+        clip: true;
+        background: Theme.surface-2;
+        if root.has-still: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.still;
+            image-fit: cover;
+        }
+        if !root.has-still: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.tv;
+            size: 96px;
+            color: Theme.text-3;
+        }
+    }
+    if root.up-next: Text {
+        x: root.left;
+        y: 170px;
+        text: "Up next";
+        color: Theme.accent;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+        font-weight: 600;
+    }
+    if root.up-next: HorizontalLayout {
+        x: root.left;
+        y: 470px;
+        height: 56px;
+        spacing: 20px;
+        alignment: start;
+        if !Theme.reduce-motion: CountdownRing {
+            progress: root.countdown-progress;
+        }
+        Text {
+            vertical-alignment: center;
+            text: "Starts in " + root.countdown + " s";
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 30px;
+            font-weight: 600;
+        }
+    }
+
     // The library's sections
     if root.place == 1: VerticalLayout {
         x: Theme.margin-x;
@@ -346,7 +442,7 @@ export component JellyfinScreen {
 
     Text {
         x: root.left;
-        y: root.setup ? 196px : root.place == 1 ? 88px : Theme.margin-y + 64px;
+        y: root.up-next ? 206px : root.setup ? 196px : root.place == 1 ? 88px : Theme.margin-y + 64px;
         width: root.list-width;
         text: root.title;
         overflow: elide;
@@ -358,7 +454,7 @@ export component JellyfinScreen {
     Text {
         x: root.left;
         height: root.setup ? 128px : 32px;
-        y: root.setup ? 278px : root.place == 1 ? 140px : Theme.margin-y + 140px;
+        y: root.up-next ? 282px : root.setup ? 278px : root.place == 1 ? 140px : Theme.margin-y + 140px;
         width: root.list-width;
         visible: root.place != 1;
         text: root.info;
@@ -398,9 +494,9 @@ export component JellyfinScreen {
         }
     }
     // Three lines of the overview
-    if root.place == 2: Text {
+    if root.place == 2 || root.up-next: Text {
         x: root.left;
-        y: Theme.margin-y + 186px;
+        y: root.up-next ? 330px : Theme.margin-y + 186px;
         width: root.list-width;
         height: 108px;
         text: root.overview;

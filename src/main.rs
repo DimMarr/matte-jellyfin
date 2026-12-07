@@ -63,6 +63,12 @@ const MAX_TYPED: u32 = 128;
 /// How long a stopped app waits for the server to hear where playback
 /// stopped, within the second it has to exit.
 const STOP_WAIT: Duration = Duration::from_millis(800);
+/// How long the next episode waits for the viewer before it starts.
+const COUNTDOWN: Duration = Duration::from_secs(10);
+/// The next episode's still, 16:9, at its size on screen.
+const STILL: (u32, u32) = (880, 495);
+/// Under the countdown.
+const UP_NEXT_LIST_TOP: f32 = 560.0;
 
 /// Films or shows, loaded a page at a time.
 #[derive(Default)]
@@ -146,6 +152,34 @@ enum Over {
     /// Something that can't be undone, asked first.
     Ask(Question),
     Code(Code),
+    /// The next episode, about to start.
+    Next(Box<UpNext>),
+}
+
+/// The episode after the one that just ended, starting by itself unless
+/// the viewer says no.
+struct UpNext {
+    /// The one that ended: its page becomes this one's.
+    after: String,
+    item: Item,
+    ends: Instant,
+    still: Option<slint::Image>,
+}
+
+impl UpNext {
+    /// How much of the countdown has gone, 0 to 1.
+    fn progress(&self) -> f32 {
+        let d = self.ends.saturating_duration_since(Instant::now());
+        // In hundredths, as often as it is drawn: the same frame twice is
+        // the same picture (screenshots).
+        ((1.0 - d.as_secs_f32() / COUNTDOWN.as_secs_f32()) * 100.0).floor() / 100.0
+    }
+
+    /// Whole seconds before it starts, rounded up.
+    fn left(&self) -> u64 {
+        let d = self.ends.saturating_duration_since(Instant::now());
+        d.as_millis().div_ceil(1000) as u64
+    }
 }
 
 /// The questions asked before doing what can't be undone. The app draws
@@ -200,6 +234,8 @@ enum Open {
     /// Yes to the question in front.
     Yes(Question),
     Close,
+    /// The next episode, now.
+    PlayNext,
 }
 
 struct Jellyfin {
@@ -247,6 +283,8 @@ struct Jellyfin {
     /// doesn't start it twice.
     starting: bool,
     tell: Option<(Sender<Told>, JoinHandle<()>)>,
+    /// Counts the next episode down.
+    ticker: slint::Timer,
     m_tiles: Rc<VecModel<PosterTile>>,
     m_rows: Rc<VecModel<SettingRow>>,
 }
@@ -341,6 +379,7 @@ fn main() {
         playing: None,
         starting: false,
         tell: None,
+        ticker: slint::Timer::default(),
         m_tiles,
         m_rows,
     };
@@ -461,6 +500,11 @@ fn details(i: &Item) -> String {
 
 /// Decode a poster and scale it to fill its frame, cropped in the middle.
 fn decode_poster(data: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
+    decode_picture(data, POSTER)
+}
+
+/// Decode a picture and scale it to `size`, cropped in the middle.
+fn decode_picture(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_DECODE_BYTES);
@@ -471,10 +515,10 @@ fn decode_poster(data: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     // Cropped first: scaling a very long picture whole would take far more
     // memory than decoding it.
     let (w, h) = (img.width().max(1), img.height().max(1));
-    let cw = w.min((h * POSTER.0 / POSTER.1).max(1));
-    let ch = h.min((w * POSTER.1 / POSTER.0).max(1));
+    let cw = w.min((h * size.0 / size.1).max(1));
+    let ch = h.min((w * size.1 / size.0).max(1));
     let img = img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch);
-    let img = img.resize_exact(POSTER.0, POSTER.1, image::imageops::FilterType::Triangle).into_rgb8();
+    let img = img.resize_exact(size.0, size.1, image::imageops::FilterType::Triangle).into_rgb8();
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
@@ -620,7 +664,13 @@ impl Jellyfin {
             Event::PlaybackProgress(p) => self.progress(p),
             Event::PlaybackEnded(r) => self.ended(r),
             Event::Stop => self.stopping(),
-            Event::Visible(v) => self.visible = v,
+            Event::Visible(v) => {
+                self.visible = v;
+                // Asleep, or Home: nothing starts on a screen nobody sees.
+                if !v {
+                    self.cancel_next();
+                }
+            }
             Event::System(_) => {}
         }
     }
@@ -878,10 +928,15 @@ impl Jellyfin {
     /// Back where the list in front was opened from (`Nav` has the focus
     /// there already when it was Back).
     fn close_over(&mut self) {
-        if let Some(Over::Add) = self.over.pop() {
+        match self.over.pop() {
             // Whatever was being tried is of no use any more.
-            self.attempt += 1;
-            self.busy = false;
+            Some(Over::Add) => {
+                self.attempt += 1;
+                self.busy = false;
+            }
+            // Cancelled, or started.
+            Some(Over::Next(_)) => self.ticker.stop(),
+            _ => {}
         }
         self.error = None;
         self.scroll = 0.0;
@@ -1152,6 +1207,7 @@ impl Jellyfin {
         let row = |label: &str, description: &str, icon, open| Row { label: label.into(), description: description.into(), icon, open, ..Default::default() };
         match self.over.last() {
             Some(Over::Code(_)) => return vec![row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Next(_)) => return vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Ask(q)) => {
                 let (_, _, yes) = self.question(*q);
                 let icon = if *q == Question::SignOut { "accessibility" } else { "info" };
@@ -1323,6 +1379,7 @@ impl Jellyfin {
                 self.close_over();
                 self.nav.pop();
             }
+            Open::PlayNext => self.play_next(),
         }
     }
 
@@ -1464,11 +1521,123 @@ impl Jellyfin {
                 }
                 None => self.tell(Report::Stopped, r.position_ms, true),
             }
-            self.playing = None;
+            let ended = self.playing.take().map(|p| p.item);
+            // An episode seen to the end: the next one comes.
+            if let Some(e) = ended.filter(|e| r.finished && r.error.is_none() && e.kind == Kind::Episode) {
+                self.find_next(e);
+            }
             // Next up changes with what was watched, once the server has
             // heard where it stopped.
             slint::Timer::single_shot(NEXT_UP_AFTER_PLAYBACK, || with(|j| j.refresh_next_up()));
         }
+    }
+
+    /// The episode after `ended`, counted down; nothing after the finale.
+    fn find_next(&mut self, ended: Item) {
+        let (series, id) = (ended.series_id.clone(), ended.id.clone());
+        let here = self.here();
+        self.ask(
+            move |api| api.next_episode(&series, &id),
+            move |j, r| match r {
+                // The viewer has gone elsewhere meanwhile: not there.
+                Ok(Some(_)) if j.here() != here => log::info!("jellyfin: moved on, no countdown"),
+                Ok(Some(next)) => j.up_next(ended.id, next),
+                Ok(None) => log::info!("jellyfin: that was the show's last episode"),
+                // The viewer is back on the page, as without a next one.
+                Err(e) => log::warn!("jellyfin: next episode: {}", explain(&e)),
+            },
+        );
+    }
+
+    /// Where the viewer is: what is open, and the focus in it.
+    fn here(&self) -> (Place, Option<String>, usize, usize, usize) {
+        (self.place(), self.pages.last().map(|p| p.item.id.clone()), self.nav.section, self.nav.item, self.nav.row)
+    }
+
+    /// Close the countdown, if it is up, without playing.
+    fn cancel_next(&mut self) {
+        if matches!(self.over.last(), Some(Over::Next(_))) {
+            self.close_over();
+            self.nav.pop();
+        }
+    }
+
+    /// Show `next` over the app and count down to it.
+    fn up_next(&mut self, after: String, next: Item) {
+        if !self.over.is_empty() || self.playing.is_some() || self.starting || !self.visible {
+            return;
+        }
+        log::info!("jellyfin: next episode {} in {} s", next.id, COUNTDOWN.as_secs());
+        self.load_still(&next);
+        self.open_over(Over::Next(Box::new(UpNext { after, item: next, ends: Instant::now() + COUNTDOWN, still: None })));
+        self.ticker.start(slint::TimerMode::Repeated, Duration::from_millis(100), || with(|j| j.tick()));
+    }
+
+    /// A second of the countdown has gone.
+    fn tick(&mut self) {
+        match self.over.last() {
+            Some(Over::Next(n)) if n.left() == 0 => self.play_next(),
+            Some(Over::Next(_)) => {}
+            _ => self.ticker.stop(),
+        }
+    }
+
+    /// The episode counted down, now: its page takes the place of the one
+    /// that ended.
+    fn play_next(&mut self) {
+        if !matches!(self.over.last(), Some(Over::Next(_))) {
+            return;
+        }
+        let Some(Over::Next(n)) = self.over.pop() else { return };
+        self.ticker.stop();
+        self.nav.pop();
+        self.scroll = 0.0;
+        if let Some(p) = self.pages.last_mut().filter(|p| p.item.id == n.after) {
+            p.item = n.item.clone();
+        }
+        // Into the next season: the season under the page becomes it too.
+        let below = self.pages.len().checked_sub(2).and_then(|i| self.pages.get(i));
+        if let Some(old) = below.filter(|p| p.item.kind == Kind::Season && !n.item.season_id.is_empty() && p.item.id != n.item.season_id) {
+            let (old, season) = (old.item.id.clone(), n.item.season_id.clone());
+            self.ask(
+                move |api| api.item(&season),
+                move |j, r| {
+                    let Ok(season) = r else { return };
+                    let Some(p) = j.pages.iter_mut().find(|p| p.item.id == old) else { return };
+                    let (series, id) = (p.series.clone(), season.id.clone());
+                    (p.item, p.children, p.loading) = (season, vec![], true);
+                    let of = id.clone();
+                    j.ask(
+                        move |api| api.episodes(&series, &id),
+                        move |j, r| {
+                            let Some(p) = j.pages.iter_mut().find(|p| p.item.id == of) else { return };
+                            p.loading = false;
+                            match r {
+                                Ok(l) => p.children = l.items,
+                                Err(e) => p.error = Some(explain(&e)),
+                            }
+                        },
+                    );
+                },
+            );
+        }
+        self.play(n.item, 0);
+    }
+
+    /// The next episode's still, for the countdown.
+    fn load_still(&mut self, item: &Item) {
+        if !item.has_poster() {
+            return;
+        }
+        let id = item.id.clone();
+        self.ask(
+            move |api| api.poster(&id, STILL.0, STILL.1).map(|b| decode_picture(&b, STILL)),
+            |j, r| {
+                if let (Some(Over::Next(n)), Ok(Ok(b))) = (j.over.last_mut(), r) {
+                    n.still = Some(slint::Image::from_rgb8(b));
+                }
+            },
+        );
     }
 
     /// Play item `id` from where it was left (a card on Home).
@@ -1615,7 +1784,13 @@ impl Jellyfin {
         let place = self.place();
         let section = self.nav.section;
         let grid = place == Place::Library && section != SECTION_ACCOUNT;
-        let top = if self.code().is_some() {
+        let next = match self.over.last() {
+            Some(Over::Next(n)) => Some((n.item.clone(), n.left(), n.still.clone(), n.progress())),
+            _ => None,
+        };
+        let top = if next.is_some() {
+            UP_NEXT_LIST_TOP
+        } else if self.code().is_some() {
             CODE_LIST_TOP
         } else if grid && section == SECTION_SEARCH {
             SEARCH_LIST_TOP
@@ -1630,6 +1805,12 @@ impl Jellyfin {
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         match place {
+            Place::Over if next.is_some() => {
+                let n = &next.as_ref().expect("checked").0;
+                title = if n.series_name.is_empty() { n.name.clone() } else { n.series_name.clone() };
+                info = [Some(full_name(n)), n.runtime_ms().map(minutes)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                overview = n.overview.clone();
+            }
             Place::Over if self.code().is_some() => {
                 title = "Enter this code on your phone".into();
                 info = "Open Jellyfin there, signed in. In your profile, choose Quick Connect and enter the code. This screen then goes on by itself.".into();
@@ -1703,6 +1884,14 @@ impl Jellyfin {
             _ => 2,
         });
         ui.set_code(self.code().map(|c| c.text.as_str()).unwrap_or_default().into());
+        ui.set_up_next(next.is_some());
+        if let Some((_, left, still, progress)) = &next {
+            let (left, progress) = (*left, *progress);
+            ui.set_countdown(left as i32);
+            ui.set_countdown_progress(progress);
+            ui.set_has_still(still.is_some());
+            ui.set_still(still.clone().unwrap_or_default());
+        }
 
         if place == Place::Page {
             // A season without a poster shows its show's.
@@ -1752,7 +1941,7 @@ impl Jellyfin {
         }
         let rows = self.rows();
         let focus = if place == Place::Library { self.nav.item } else { self.nav.row };
-        let pitch = if matches!(place, Place::Setup | Place::Over) { SETUP_ROW } else { ROW };
+        let pitch = if matches!(place, Place::Setup | Place::Over) && next.is_none() { SETUP_ROW } else { ROW };
         let scroll = self.scroll_to(focus, rows.len(), pitch, top);
         let first = ((scroll / pitch) as usize).saturating_sub(1);
         let count = ((1080.0 - top) / pitch).ceil() as usize + 3;

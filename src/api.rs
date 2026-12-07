@@ -102,6 +102,12 @@ pub struct Item {
     pub parent_index_number: Option<u32>,
     #[serde(deserialize_with = "or_default")]
     pub series_name: String,
+    /// The show an episode or a season is of.
+    #[serde(deserialize_with = "or_default")]
+    pub series_id: String,
+    /// The season an episode is of.
+    #[serde(deserialize_with = "or_default")]
+    pub season_id: String,
     #[serde(deserialize_with = "or_default")]
     image_tags: ImageTags,
     #[serde(deserialize_with = "or_default")]
@@ -329,6 +335,13 @@ pub fn usual_port(typed: &str) -> Option<String> {
         .then(|| if typed_scheme { format!("{scheme}://{host}:8096") } else { format!("{host}:8096") })
 }
 
+/// The episode that follows `id` in a show's list that starts with it
+/// (`startItemId`): the one after it, if it is listed.
+pub fn after(episodes: &[Item], id: &str) -> Option<Item> {
+    let i = episodes.iter().position(|e| e.id == id)?;
+    episodes.get(i + 1).filter(|e| e.kind == Kind::Episode).cloned()
+}
+
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -548,6 +561,19 @@ impl Api {
         self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }
 
+    /// The episode after `episode` in its show, across seasons; None after
+    /// the last one.
+    pub fn next_episode(&self, series: &str, episode: &str) -> Result<Option<Item>, Error> {
+        if !is_id(series) {
+            return Ok(None);
+        }
+        let l = self.items(&format!(
+            "/Shows/{series}/Episodes?userId={}&startItemId={episode}&limit=2&isMissing=false&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))?;
+        Ok(after(&l.items, episode))
+    }
+
     /// One item as it is now (its position changes as it is watched).
     pub fn item(&self, id: &str) -> Result<Item, Error> {
         let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
@@ -746,6 +772,31 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["PositionTicks"], 15_000_000u64);
         assert_eq!((&v["IsPaused"], &v["ItemId"]), (&true.into(), &"00ff".into()));
+    }
+
+    fn episode(id: &str, season: u32, n: u32) -> Item {
+        serde_json::from_value(serde_json::json!({"Id": id, "Type": "Episode", "ParentIndexNumber": season, "IndexNumber": n})).unwrap()
+    }
+
+    #[test]
+    fn the_next_episode_follows_across_seasons_and_none_after_the_finale() {
+        let show = [episode("a1", 1, 3), episode("a2", 1, 4), episode("b1", 2, 1)];
+        assert_eq!(after(&show, "a1").map(|e| e.id), Some("a2".into()), "S01E03 leads to S01E04");
+        assert_eq!(after(&show, "a2").map(|e| e.id), Some("b1".into()), "the season's last leads to the next season's first");
+        assert_eq!(after(&show, "b1"), None, "the finale starts nothing");
+        assert_eq!(after(&show, "zz"), None, "not listed");
+        let mut extra = show.to_vec();
+        extra.push(serde_json::from_value(serde_json::json!({"Id": "x", "Type": "Movie"})).unwrap());
+        assert_eq!(after(&extra, "b1"), None, "only an episode follows");
+    }
+
+    #[test]
+    fn the_next_episode_is_asked_from_the_one_that_ended() {
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"0a","Type":"Episode"},{"Id":"0b","Type":"Episode"}],"TotalRecordCount":9}"#);
+        assert_eq!(api.next_episode("5e", "0a").unwrap().map(|e| e.id), Some("0b".into()));
+        let line = rx.recv().unwrap().0;
+        assert!(line.starts_with("GET /Shows/5e/Episodes?userId=ab12&startItemId=0a&limit=2&"), "{line}");
+        assert_eq!(api.next_episode("../x", "0a").unwrap(), None, "a show id that isn't one");
     }
 
     #[test]
