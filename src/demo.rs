@@ -71,6 +71,16 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 n.still = Some(still());
             }
         }
+        // An episode played to the end: the next one, counted down.
+        "next-demo" => {
+            let mut next = episodes("Severance").remove(3);
+            next.overview = "Mark leads the team through a new file while Helly looks for a way out, and Irving finds a painting he has never seen.".into();
+            j.load_still(&next);
+            j.up_next("e003".into(), next);
+            if let Some(crate::Over::Next(n)) = j.over.last_mut() {
+                n.still = Some(still());
+            }
+        }
         _ => return false,
     }
     true
