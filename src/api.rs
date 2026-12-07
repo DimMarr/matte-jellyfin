@@ -126,6 +126,8 @@ struct UserData {
     playback_position_ticks: u64,
     played: bool,
     unplayed_item_count: Option<u32>,
+    /// A show's or season's: how much of it was seen.
+    played_percentage: Option<f64>,
 }
 
 /// What the player's About and Chapters show of an item, beyond what
@@ -214,6 +216,12 @@ impl Item {
 
     pub fn played(&self) -> bool {
         self.user_data.played
+    }
+
+    /// Seen, at least in part: a film or episode started, a show or season
+    /// with an episode seen.
+    pub fn started(&self) -> bool {
+        self.played() || self.resume_ms() > 0 || self.user_data.played_percentage.is_some_and(|p| p > 0.0)
     }
 
     /// Episodes not seen yet (series and seasons).
@@ -553,6 +561,49 @@ impl Api {
         self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1", self.user_id()))
     }
 
+    /// Where to pick a show up: the episode left in the middle, else the
+    /// one after the last watched, else the first (Jellyfin's Next up for
+    /// one show). None when every episode was watched.
+    pub fn show_next_up(&self, series: &str) -> Result<Option<Item>, Error> {
+        let l = self.items(&format!(
+            "/Shows/NextUp?userId={}&seriesId={series}&limit=1&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1&disableFirstEpisode=false",
+            self.user_id()
+        ))?;
+        Ok(l.items.into_iter().next())
+    }
+
+    /// The show's first episode not watched (`unwatched`) or first of all,
+    /// specials and missing ones left out.
+    pub fn first_episode(&self, series: &str, unwatched: bool) -> Result<Option<Item>, Error> {
+        let played = if unwatched { "&isPlayed=false" } else { "" };
+        let l = self.items(&format!(
+            "/Items?userId={}&parentId={series}&recursive=true&includeItemTypes=Episode&isMissing=false{played}\
+             &sortBy=ParentIndexNumber,IndexNumber&sortOrder=Ascending&limit=50&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))?;
+        let first = l.items.iter().find(|e| e.parent_index_number != Some(0)).or(l.items.first());
+        Ok(first.cloned())
+    }
+
+    /// Every episode of a show, or of one season of it.
+    pub fn all_episodes(&self, series: &str, season: Option<&str>) -> Result<Items, Error> {
+        let season = season.map(|s| format!("&seasonId={s}")).unwrap_or_default();
+        self.items(&format!("/Shows/{series}/Episodes?userId={}{season}&limit={MAX_CHILDREN}", self.user_id()))
+    }
+
+    /// Mark an item watched; a show or a season, every episode of it.
+    pub fn mark_played(&self, id: &str) -> Result<(), Error> {
+        self.post(&format!("/UserPlayedItems/{id}?userId={}", self.user_id()), &serde_json::json!({})).map(|_| ())
+    }
+
+    /// Mark one film or episode unwatched, from the start. (The server's
+    /// own way is a DELETE, which the HTTP client doesn't make: a show or
+    /// a season is done an episode at a time.)
+    pub fn mark_unplayed(&self, id: &str) -> Result<(), Error> {
+        let body = serde_json::json!({ "Played": false, "PlaybackPositionTicks": 0, "PlayCount": 0 });
+        self.post(&format!("/UserItems/{id}/UserData?userId={}", self.user_id()), &body).map(|_| ())
+    }
+
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
         self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }
@@ -797,6 +848,18 @@ mod tests {
         let line = rx.recv().unwrap().0;
         assert!(line.starts_with("GET /Shows/5e/Episodes?userId=ab12&startItemId=0a&limit=2&"), "{line}");
         assert_eq!(api.next_episode("../x", "0a").unwrap(), None, "a show id that isn't one");
+    }
+
+    #[test]
+    fn marking_watched_and_unwatched() {
+        let (api, rx) = server(200, "{}");
+        api.mark_played("0a").unwrap();
+        assert!(rx.recv().unwrap().0.starts_with("POST /UserPlayedItems/0a?userId=ab12 "));
+        api.mark_unplayed("0b").unwrap();
+        let (line, _, body) = rx.recv().unwrap();
+        assert!(line.starts_with("POST /UserItems/0b/UserData?userId=ab12 "), "{line}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&v["Played"], &v["PlaybackPositionTicks"]), (&false.into(), &0.into()));
     }
 
     #[test]

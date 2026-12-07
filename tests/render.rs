@@ -96,3 +96,14 @@ fn the_next_episode_is_counted_down_and_can_be_cancelled() {
     let (p, _) = render("next", "library-demo next-demo");
     assert_eq!(pixel(&p, 1500, 620), FOCUS, "Play now is focused");
 }
+
+#[test]
+fn a_show_is_picked_up_from_its_page() {
+    // A show's first button resumes where it was left: S2 · E2, at 10 min.
+    let (_, log) = render("show-resume", "library-demo down right ok page-demo ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains("/Videos/e002/stream") && play.contains(r#""start_ms":600000"#), "{play}");
+    // Marking a whole show is asked first; Back says no.
+    let (_, log) = render("show-mark", "library-demo down right ok page-demo down ok back");
+    assert!(!log.contains(r#""type":"play""#) && !log.contains("Marked"), "{log}");
+}

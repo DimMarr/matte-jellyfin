@@ -48,12 +48,18 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
+            let show = j.pages.first().map(|p| p.item.name.clone()).unwrap_or_default();
             let Some(p) = j.pages.last_mut() else { return true };
             p.loading = false;
             p.children = match p.item.kind {
                 crate::api::Kind::Series => seasons(&p.item.id),
-                _ => episodes(&p.item.name),
+                _ => episodes(&show),
             };
+            // The show is picked up where it was left: S2 · E2, halfway.
+            if p.item.kind == crate::api::Kind::Series {
+                let e = episodes(&show).remove(1);
+                p.next = crate::Next::Known(crate::Target { item: e, again: false });
+            }
         }
         // An episode played to the end: the next one, counted down.
         "next-demo" => {

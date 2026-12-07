@@ -66,12 +66,12 @@ Restart the box: Jellyfin is on Home.
     <td align="center">Search films and shows</td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/show.png" alt="A show's page: Resume S2 · E2, Mark as watched, its seasons"></td>
     <td><img src="docs/screenshots/up-next.png" alt="Up next: the next episode's still, name and overview, Starts in 10 s, Play now and Cancel"></td>
-    <td></td>
   </tr>
   <tr>
+    <td align="center">A show, picked up where you are</td>
     <td align="center">The next episode, counted down</td>
-    <td></td>
   </tr>
 </table>
 
@@ -80,6 +80,8 @@ Restart the box: Jellyfin is on Home.
   keyboard, or Quick Connect. Several servers, each with its own user.
 - **Browsing**: films, shows, seasons and episodes, collections' films,
   with posters, progress bars and watched marks. Search across all of them.
+  A show's page resumes it where you are in one press; anything can be
+  marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's
   overview and chapters. Where you stopped goes back to the server, so
   Jellyfin on your phone picks up there. When an episode ends, the next
