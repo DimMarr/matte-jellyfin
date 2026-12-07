@@ -409,8 +409,22 @@ export component JellyfinScreen {
                 letter-spacing: -0.5px;
             }
         }
-        Rectangle { height: 16px; }
+    }
+    // The sections, scrolled to keep the focused one in view when there
+    // are more than the screen holds.
+    if root.place == 1: Rectangle {
+        x: Theme.margin-x;
+        y: 182px;
+        width: 304px;
+        height: root.height - self.y - Theme.margin-y;
+        clip: true;
+        property <length> pitch: 80px;
+        property <length> room: self.height;
+        property <length> offset: max(0px, min(root.sections.length * self.pitch - 8px - self.room, (root.section + 1) * self.pitch + self.pitch / 2 - self.room));
+        animate offset { duration: Theme.row-scroll; easing: Theme.ease; }
         for s[i] in root.sections: NavItem {
+            y: i * parent.pitch - parent.offset;
+            width: 304px;
             label: s.label;
             icon: s.icon;
             current: root.section == i;
