@@ -2003,18 +2003,24 @@ impl Jellyfin {
         );
     }
 
-    fn start_playing(&mut self, item: Item, at_ms: u64, details: Option<(api::Details, Option<PathBuf>)>) {
+    fn start_playing(&mut self, item: Item, at_ms: u64, fetched: Option<playing::Fetched>) {
         let Some(api) = self.api() else { return };
         let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
         let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let url = api.stream_url(&item.id);
-        let (about, chapters, streams) = match details {
-            Some((d, poster)) => (Some(playing::about(&item, &d, poster.as_deref())), playing::chapters(&d), d.media_streams),
-            None => (None, vec![], vec![]),
+        let (about, chapters, streams, segments) = match fetched {
+            Some(f) => (
+                Some(playing::about(&item, &f.details, f.poster.as_deref())),
+                playing::chapters(&f.details),
+                f.details.media_streams,
+                playing::segments(&f.segments),
+            ),
+            None => (None, vec![], vec![], vec![]),
         };
+        let subtitles = playing::subtitles(&api, &item, &streams);
         // The token goes in the headers: the URL is logged and shown.
-        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters });
+        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters, subtitles, segments });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });
     }

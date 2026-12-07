@@ -85,7 +85,8 @@ Restart the box: Jellyfin is on Home.
   A show's page resumes it where you are in one press; anything can be
   marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's
-  overview and chapters. Where you stopped goes back to the server, so
+  overview, chapters, subtitle files and the parts to skip (intro,
+  credits). Where you stopped goes back to the server, so
   Jellyfin on your phone picks up there. When an episode ends, the next
   one (into the next season too) starts after a 10-second countdown you
   can cancel.

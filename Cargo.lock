@@ -4075,8 +4075,9 @@ dependencies = [
 [[package]]
 name = "tvos-app"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=59c7afef0e742314133a43fa41dcb0ddbf4a8788#59c7afef0e742314133a43fa41dcb0ddbf4a8788"
+source = "git+https://github.com/DimMarr/tvos?rev=84bfc678cba980c94a21d4be25f8b3dee767ea73#84bfc678cba980c94a21d4be25f8b3dee767ea73"
 dependencies = [
+ "fontique",
  "libc",
  "log",
  "png 0.17.16",
@@ -4090,7 +4091,7 @@ dependencies = [
 [[package]]
 name = "tvos-app-build"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=59c7afef0e742314133a43fa41dcb0ddbf4a8788#59c7afef0e742314133a43fa41dcb0ddbf4a8788"
+source = "git+https://github.com/DimMarr/tvos?rev=84bfc678cba980c94a21d4be25f8b3dee767ea73#84bfc678cba980c94a21d4be25f8b3dee767ea73"
 dependencies = [
  "slint-build",
 ]
@@ -4098,7 +4099,7 @@ dependencies = [
 [[package]]
 name = "tvos-http"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=59c7afef0e742314133a43fa41dcb0ddbf4a8788#59c7afef0e742314133a43fa41dcb0ddbf4a8788"
+source = "git+https://github.com/DimMarr/tvos?rev=84bfc678cba980c94a21d4be25f8b3dee767ea73#84bfc678cba980c94a21d4be25f8b3dee767ea73"
 dependencies = [
  "log",
  "rustls",
@@ -4108,7 +4109,7 @@ dependencies = [
 [[package]]
 name = "tvos-ipc"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=59c7afef0e742314133a43fa41dcb0ddbf4a8788#59c7afef0e742314133a43fa41dcb0ddbf4a8788"
+source = "git+https://github.com/DimMarr/tvos?rev=84bfc678cba980c94a21d4be25f8b3dee767ea73#84bfc678cba980c94a21d4be25f8b3dee767ea73"
 dependencies = [
  "libc",
  "log",
@@ -4136,7 +4137,7 @@ dependencies = [
 [[package]]
 name = "tvos-watch"
 version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=59c7afef0e742314133a43fa41dcb0ddbf4a8788#59c7afef0e742314133a43fa41dcb0ddbf4a8788"
+source = "git+https://github.com/DimMarr/tvos?rev=84bfc678cba980c94a21d4be25f8b3dee767ea73#84bfc678cba980c94a21d4be25f8b3dee767ea73"
 dependencies = [
  "libc",
  "log",
