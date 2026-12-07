@@ -43,9 +43,18 @@ const SEARCH_LIST_TOP: f32 = 280.0;
 /// Under a code.
 const CODE_LIST_TOP: f32 = 700.0;
 const SETUP_ROW: f32 = 120.0;
-/// Posters are kept at the size they are drawn at.
-const POSTER: (u32, u32) = (320, 480);
-/// About 460 kB each.
+/// Pictures are scaled to the size they are drawn at, in the screen's
+/// pixels: the renderer scales a picture without filtering it, so one of
+/// another size would be drawn jagged.
+///
+/// Posters in the grid and on Home.
+const POSTER: (u32, u32) = (232, 348);
+/// The poster of an open page.
+const PAGE_POSTER: (u32, u32) = (320, 480);
+/// Jellyfin's logo, on the setup screen and above the sections.
+const LOGO: u32 = 420;
+const LOGO_SMALL: u32 = 64;
+/// About 240 kB each on a 1080p screen.
 const POSTERS_KEPT: usize = 80;
 /// The most titles a jump to a letter loads at once.
 const JUMP_MAX: usize = 1000;
@@ -226,6 +235,8 @@ struct PosterJob {
     epoch: u64,
     api: Api,
     id: String,
+    /// In the screen's pixels.
+    size: (u32, u32),
 }
 
 type PosterQueue = Arc<(Mutex<Vec<PosterJob>>, Condvar)>;
@@ -410,6 +421,9 @@ struct Jellyfin {
     posters: HashMap<String, Option<slint::Image>>,
     /// Their ids, oldest used first.
     poster_order: VecDeque<String>,
+    /// The open page's poster at its size there: the title's id, the epoch
+    /// it was asked in, and the poster once it is here.
+    page_poster: Option<(String, u64, Option<slint::Image>)>,
     queue: Option<PosterQueue>,
     scroll: f32,
     /// The user name and address last typed, to correct rather than type
@@ -483,7 +497,9 @@ fn main() {
     };
     let ui = JellyfinWindow::new().expect("window");
     ui.set_reduce_motion(app.preferences().reduce_motion);
-    ui.set_logo(logo());
+    let scale = ui.window().scale_factor();
+    ui.set_logo(logo(on_screen(LOGO, scale)));
+    ui.set_logo_small(logo(on_screen(LOGO_SMALL, scale)));
     let m_tiles = Rc::new(VecModel::default());
     let m_rows = Rc::new(VecModel::default());
     ui.set_tiles(ModelRc::from(m_tiles.clone()));
@@ -523,6 +539,7 @@ fn main() {
         pages: Vec::new(),
         posters: HashMap::new(),
         poster_order: VecDeque::new(),
+        page_poster: None,
         queue: None,
         scroll: 0.0,
         typed_user: String::new(),
@@ -559,11 +576,12 @@ fn main() {
     }
 }
 
-/// Jellyfin's logo, built into the program (assets/apps/README.md).
-fn logo() -> slint::Image {
+/// Jellyfin's logo, built into the program (assets/apps/README.md),
+/// `size` pixels wide and high.
+fn logo(size: u32) -> slint::Image {
     match image::load_from_memory(include_bytes!("../ui/jellyfin.png")) {
         Ok(i) => {
-            let i = i.into_rgba8();
+            let i = i.resize_exact(size, size, image::imageops::FilterType::CatmullRom).into_rgba8();
             slint::Image::from_rgba8(SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
         }
         Err(e) => {
@@ -663,11 +681,6 @@ fn details(i: &Item) -> String {
     d.join(" · ")
 }
 
-/// Decode a poster and scale it to fill its frame, cropped in the middle.
-fn decode_poster(data: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    decode_picture(data, POSTER)
-}
-
 /// Decode a picture and scale it to `size`, cropped in the middle.
 fn decode_picture(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
@@ -683,8 +696,13 @@ fn decode_picture(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgb
     let cw = w.min((h * size.0 / size.1).max(1));
     let ch = h.min((w * size.1 / size.0).max(1));
     let img = img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch);
-    let img = img.resize_exact(size.0, size.1, image::imageops::FilterType::Triangle).into_rgb8();
+    let img = img.resize_exact(size.0, size.1, image::imageops::FilterType::CatmullRom).into_rgb8();
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+/// `length` logical pixels in the screen's pixels.
+fn on_screen(length: u32, scale: f32) -> u32 {
+    ((length as f32 * scale).round() as u32).max(1)
 }
 
 fn poster_worker(q: PosterQueue) {
@@ -698,7 +716,8 @@ fn poster_worker(q: PosterQueue) {
                 }
             }
         };
-        let r = job.api.poster(&job.id, POSTER.0, POSTER.1).map_err(|e| e.to_string()).and_then(|b| decode_poster(&b));
+        let (w, h) = job.size;
+        let r = job.api.poster(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size));
         if let Err(e) = &r {
             log::info!("jellyfin: poster {}: {e}", job.id);
         }
@@ -751,6 +770,12 @@ fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
 }
 
 impl Jellyfin {
+    /// `size` in the screen's pixels.
+    fn on_screen(&self, (w, h): (u32, u32)) -> (u32, u32) {
+        let scale = self.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor());
+        (on_screen(w, scale), on_screen(h, scale))
+    }
+
     fn api(&self) -> Option<Api> {
         let s = self.session.server.as_ref()?;
         Some(Api::new(self.http.clone(), &s.url, &self.session.device_id, self.session.user.clone()))
@@ -2370,8 +2395,9 @@ impl Jellyfin {
             return;
         }
         let id = item.id.clone();
+        let (w, h) = self.on_screen(STILL);
         self.ask(
-            move |api| api.poster(&id, STILL.0, STILL.1).map(|b| decode_picture(&b, STILL)),
+            move |api| api.poster(&id, w, h).map(|b| decode_picture(&b, (w, h))),
             |j, r| {
                 if let (Some(Over::Next(n)), Ok(Ok(b))) = (j.over.last_mut(), r) {
                     n.still = Some(slint::Image::from_rgb8(b));
@@ -2459,6 +2485,30 @@ impl Jellyfin {
 
     // ------------------------------------------------------------ view ----
 
+    /// The poster of an open page, asked for at its size there; the grid's
+    /// until it is here.
+    fn page_poster(&mut self, item: &Item) -> Option<slint::Image> {
+        match &self.page_poster {
+            Some((id, _, Some(p))) if *id == item.id => return Some(p.clone()),
+            // Asked, unless the answer was dropped since.
+            Some((id, epoch, None)) if *id == item.id && *epoch == self.epoch => {}
+            _ => {
+                self.page_poster = Some((item.id.clone(), self.epoch, None));
+                let (id, asked) = (item.id.clone(), item.id.clone());
+                let size = self.on_screen(PAGE_POSTER);
+                self.ask(
+                    move |api| api.poster(&id, size.0, size.1).map(|b| decode_picture(&b, size)),
+                    move |j, r| match (&mut j.page_poster, r) {
+                        (Some((id, _, slot)), Ok(Ok(b))) if *id == asked => *slot = Some(slint::Image::from_rgb8(b)),
+                        (_, Ok(Err(e))) => log::info!("jellyfin: poster {asked}: {e}"),
+                        _ => {}
+                    },
+                );
+            }
+        }
+        self.poster(item)
+    }
+
     /// The poster of `item` if it is here; asked for if not.
     fn poster(&mut self, item: &Item) -> Option<slint::Image> {
         if !item.has_poster() {
@@ -2477,6 +2527,7 @@ impl Jellyfin {
             return None;
         }
         let api = self.api()?;
+        let size = self.on_screen(POSTER);
         let queue = self.queue.get_or_insert_with(|| {
             let q: PosterQueue = Default::default();
             for _ in 0..POSTER_WORKERS {
@@ -2491,7 +2542,7 @@ impl Jellyfin {
             if g.len() >= POSTERS_QUEUED {
                 forgotten.push(g.remove(0).id);
             }
-            g.push(PosterJob { epoch: self.epoch, api, id: item.id.clone() });
+            g.push(PosterJob { epoch: self.epoch, api, id: item.id.clone(), size });
             queue.1.notify_one();
         }
         self.posters.insert(item.id.clone(), None);
@@ -2731,7 +2782,7 @@ impl Jellyfin {
         if place == Place::Page {
             // A season without a poster shows its show's.
             let item = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
-            let poster = item.and_then(|i| self.poster(&i));
+            let poster = item.and_then(|i| self.page_poster(&i));
             ui.set_has_poster(poster.is_some());
             ui.set_poster(poster.unwrap_or_default());
         }
@@ -2866,12 +2917,12 @@ mod tests {
     fn posters_fill_their_frame_and_damaged_ones_are_refused() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(300, 100, image::Rgb([9, 8, 7])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let p = decode_poster(png.get_ref()).unwrap();
+        let p = decode_picture(png.get_ref(), POSTER).unwrap();
         assert_eq!((p.width(), p.height()), POSTER);
         let mut thin = std::io::Cursor::new(Vec::new());
         image::RgbImage::new(1, 8000).write_to(&mut thin, image::ImageFormat::Png).unwrap();
-        assert_eq!(decode_poster(thin.get_ref()).unwrap().height(), POSTER.1);
-        assert!(decode_poster(b"not a picture").is_err());
+        assert_eq!(decode_picture(thin.get_ref(), POSTER).unwrap().height(), POSTER.1);
+        assert!(decode_picture(b"not a picture", POSTER).is_err());
     }
 
     #[test]
