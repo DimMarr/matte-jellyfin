@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
 ### Added
 
 - **Home**, the first section: *Continue watching* (films and episodes
@@ -50,18 +52,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   listed; music, photos and live TV are left out until the app plays
   them. A collection opens on its films. The libraries are kept between
   starts, so the sections show before the server answers.
-
 - An episode in a season's list opens its page (Play, Resume, Mark as
   watched) instead of playing at once; the season's first button plays
   the next one to watch.
-
-### Changed
-
-- The sign-in and Home's *Next up* stills are kept in TV OS's
-  LocalStorage, the player's posters in its CacheStorage, which TV OS may
-  empty when it needs room (Settings > Apps > Jellyfin shows both and can
-  clear them). The sign-in of an earlier version is moved over: nobody is
-  signed out by the update.
+- The sign-in, each library's sort and Home's *Next up* stills are kept
+  in TV OS's LocalStorage; the player's posters and the libraries shown
+  at start in its CacheStorage, which TV OS may empty when it needs room
+  (Settings > Apps > Jellyfin shows both and can clear them). The sign-in
+  is in a folder only the app can open. The sign-in and sorts of an
+  earlier version are moved over: nobody is signed out by the update.
 
 ### Fixed
 
@@ -104,6 +103,7 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/DimMarr/tvos-jellyfin/releases/tag/v0.1.0
