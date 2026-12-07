@@ -5,16 +5,20 @@
 
 use crate::api::{Api, Details, Item, Kind, MediaStream, Segment};
 use std::path::{Path, PathBuf};
-use tvos_app::{Chapter, PlayAbout, PlaySegment, PlaySubtitle, SegmentKind};
+use tvos_app::{CacheStorage, Chapter, PlayAbout, PlaySegment, PlaySubtitle, SegmentKind};
 
 /// The poster the player shows, 2:3, at twice its size on the stage.
 const POSTER: (u32, u32) = (416, 624);
 /// Actors named in the About panel, in the server's order.
 const STARRING: usize = 3;
 
-/// Where the poster of what plays is kept: one at a time.
-pub fn dir(data: &Path) -> PathBuf {
-    data.join("playing")
+/// Where the player's posters were kept before CacheStorage, in the data
+/// folder: removed at start.
+pub const OLD_DIR: &str = "playing";
+
+/// The key of an item's poster for the player in the cache.
+fn key(id: &str) -> String {
+    format!("player-poster/{id}")
 }
 
 /// What is fetched before playing.
@@ -24,10 +28,10 @@ pub struct Fetched {
     pub segments: Vec<Segment>,
 }
 
-/// The item's details, its segments and its poster in `dir` (on a worker
-/// thread). The poster and the segments are best effort: without them,
-/// About shows the rest, and there is nothing to skip.
-pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<Fetched, tvos_http::Error> {
+/// The item's details, its segments and its poster (on a worker thread).
+/// The poster and the segments are best effort: without them, About shows
+/// the rest, and there is nothing to skip.
+pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, tvos_http::Error> {
     // The segments meanwhile: a slow answer adds no wait to the rest.
     std::thread::scope(|s| {
         let segments = s.spawn(|| {
@@ -37,38 +41,29 @@ pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<Fetched, tvos_http::E
             })
         });
         let details = api.details(&item.id)?;
-        let poster = poster(api, item, dir);
+        let poster = poster(api, item, cache);
         let segments = segments.join().unwrap_or_default();
         Ok(Fetched { details, poster, segments })
     })
 }
 
-/// The poster in `dir`, best effort.
-fn poster(api: &Api, item: &Item, dir: &Path) -> Option<PathBuf> {
-    if item.has_poster() {
-        let _ = std::fs::create_dir_all(dir);
-        let path = dir.join(format!("{}.jpg", item.id));
-        // The last title's poster goes.
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for e in entries.flatten() {
-                if e.path() != path {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
+/// The poster, kept in the app's cache: the system may take it away, and it
+/// is fetched again then. Best effort.
+fn poster(api: &Api, item: &Item, cache: &CacheStorage) -> Option<PathBuf> {
+    if !item.has_poster() {
+        return None;
+    }
+    let key = key(&item.id);
+    if let Ok(Some(path)) = cache.path(&key) {
+        return Some(path);
+    }
+    match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
+        // The path the shell reads it from.
+        Ok(()) => cache.path(&key).ok().flatten(),
+        Err(e) => {
+            log::info!("jellyfin: no poster for the player: {e}");
+            None
         }
-        if path.exists() {
-            Some(path)
-        } else {
-            match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| std::fs::write(&path, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
-                Ok(()) => Some(path),
-                Err(e) => {
-                    log::info!("jellyfin: no poster for the player: {e}");
-                    None
-                }
-            }
-        }
-    } else {
-        None
     }
 }
 

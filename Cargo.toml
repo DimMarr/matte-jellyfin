@@ -14,8 +14,8 @@ publish = false
 [dependencies]
 # The TV OS app SDK, at the commit of TV OS this release is built against
 # (docs/apps/building.md). Bump the three together.
-tvos-app = { git = "https://github.com/DimMarr/tvos", rev = "5627261a4d7fdb73dffab16a3c9d18029447fc86" }
-tvos-http = { git = "https://github.com/DimMarr/tvos", rev = "5627261a4d7fdb73dffab16a3c9d18029447fc86" }
+tvos-app = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
+tvos-http = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
 # The UI's generated code uses slint directly: the same version as the SDK.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
 serde = { version = "1", features = ["derive"] }
@@ -30,7 +30,7 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 
 [build-dependencies]
-tvos-app-build = { git = "https://github.com/DimMarr/tvos", rev = "5627261a4d7fdb73dffab16a3c9d18029447fc86" }
+tvos-app-build = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
 
 [dev-dependencies]
 png = "0.18"
