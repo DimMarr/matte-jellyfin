@@ -28,12 +28,24 @@ pub struct Fetched {
 /// thread). The poster and the segments are best effort: without them,
 /// About shows the rest, and there is nothing to skip.
 pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<Fetched, tvos_http::Error> {
-    let details = api.details(&item.id)?;
-    let segments = api.segments(&item.id).unwrap_or_else(|e| {
-        log::info!("jellyfin: no segments: {e}");
-        Vec::new()
-    });
-    let poster = if item.has_poster() {
+    // The segments meanwhile: a slow answer adds no wait to the rest.
+    std::thread::scope(|s| {
+        let segments = s.spawn(|| {
+            api.segments(&item.id).unwrap_or_else(|e| {
+                log::info!("jellyfin: no segments: {e}");
+                Vec::new()
+            })
+        });
+        let details = api.details(&item.id)?;
+        let poster = poster(api, item, dir);
+        let segments = segments.join().unwrap_or_default();
+        Ok(Fetched { details, poster, segments })
+    })
+}
+
+/// The poster in `dir`, best effort.
+fn poster(api: &Api, item: &Item, dir: &Path) -> Option<PathBuf> {
+    if item.has_poster() {
         let _ = std::fs::create_dir_all(dir);
         let path = dir.join(format!("{}.jpg", item.id));
         // The last title's poster goes.
@@ -57,8 +69,7 @@ pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<Fetched, tvos_http::E
         }
     } else {
         None
-    };
-    Ok(Fetched { details, poster, segments })
+    }
 }
 
 /// The subtitle files next to the video: the stream carries only those in
@@ -70,7 +81,10 @@ pub fn subtitles(api: &Api, item: &Item, streams: &[MediaStream]) -> Vec<PlaySub
         .filter(|s| s.kind == "Subtitle" && s.is_external && s.is_text_subtitle_stream)
         .map(|s| {
             let (ext, format) = match s.codec.to_ascii_lowercase().as_str() {
-                "ass" | "ssa" => ("ass", "ass"),
+                // Asked in their own format, the server sends the file as
+                // it is: styles and positions kept.
+                "ass" => ("ass", "ass"),
+                "ssa" => ("ssa", "ass"),
                 "webvtt" | "vtt" => ("vtt", "webvtt"),
                 _ => ("srt", "srt"),
             };
