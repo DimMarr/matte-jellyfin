@@ -7,9 +7,12 @@ version = "0.3.0"
 exec = "bin/tvos-jellyfin"
 color = "#6B4FC8"
 mono = "Je"
-icon = "film"
-# The logo on its gradient, filling the tile.
+# The banner (16:9): the logo on its gradient, filling the tile. Its key
+# is still icon_file, which TV OS reads as banner: a TV OS from before
+# banners refuses the banner key.
 icon_file = "jellyfin-tile.png"
+# The icon (square): beside the app's notifications and in Settings > Apps.
+icon = "jellyfin-icon.png"
 # jellyfin://item/<id>: the cards of its Next up row on Home play that
 # episode.
 handles = ["jellyfin"]

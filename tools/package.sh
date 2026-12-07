@@ -4,7 +4,8 @@
 #
 #   app.toml             the manifest (exec = "bin/tvos-jellyfin")
 #   bin/tvos-jellyfin    the program, for x86-64 glibc
-#   jellyfin-tile.png    Home's tile
+#   jellyfin-tile.png    the banner, Home's tile
+#   jellyfin-icon.png    the icon
 #   LICENSE
 #
 # its SHA-256 next to it, and tvos-package.toml: what the App Store reads
@@ -32,12 +33,13 @@ trap 'rm -rf "$stage"' EXIT
 install -D -m 0644 app.toml "$stage/app.toml"
 install -D -m 0755 "target/$target/release/tvos-jellyfin" "$stage/bin/tvos-jellyfin"
 install -D -m 0644 jellyfin-tile.png "$stage/jellyfin-tile.png"
+install -D -m 0644 jellyfin-icon.png "$stage/jellyfin-icon.png"
 install -D -m 0644 LICENSE "$stage/LICENSE"
 
 mkdir -p dist
 # Reproducible: fixed order, owner and times.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
-    -C "$stage" -cf - app.toml bin jellyfin-tile.png LICENSE | gzip -n -9 > "dist/$name.tar.gz"
+    -C "$stage" -cf - app.toml bin jellyfin-icon.png jellyfin-tile.png LICENSE | gzip -n -9 > "dist/$name.tar.gz"
 (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
 arch=${target%%-*}

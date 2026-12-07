@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A square icon, which TV OS now asks every app for: beside the app's
+  notifications and in Settings > Apps.
+
 ### Fixed
 
 - Posters, stills and the logo are no longer jagged: each picture is scaled
