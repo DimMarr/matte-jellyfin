@@ -3,7 +3,7 @@
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
 
-use crate::api::{Api, Details, Item, Kind};
+use crate::api::{Api, Details, Item, Kind, MediaStream};
 use std::path::{Path, PathBuf};
 use tvos_app::{CacheStorage, Chapter, PlayAbout};
 
@@ -83,9 +83,61 @@ pub fn chapters(d: &Details) -> Vec<Chapter> {
     v
 }
 
+/// What the viewer is told when `item` couldn't be played, from the
+/// player's `error` ("Can't play this: …"). The shell already shows that
+/// error: only a stream named here (the one the player would pick, as the
+/// server describes the file) adds to it, else None.
+pub fn why_not_played(item: &Item, error: &str, streams: &[MediaStream]) -> Option<String> {
+    let what = match item.kind {
+        Kind::Movie => "This film",
+        Kind::Episode => "This episode",
+        _ => "This title",
+    };
+    let low = error.to_ascii_lowercase();
+    // A word of the error, not part of one ("dts" is also in "pts/dts").
+    let says = |w: &str| !w.is_empty() && low.split(|c: char| !c.is_ascii_alphanumeric()).any(|x| x == w);
+    if !["decoder", "decode", "codec", "unsupported", "supported"].iter().any(|w| low.contains(w)) {
+        return None;
+    }
+    for (kind, part) in [("Audio", "audio"), ("Video", "video")] {
+        let of_kind = || streams.iter().filter(|s| s.kind == kind);
+        let Some(s) = of_kind().find(|s| s.is_default).or_else(|| of_kind().next()) else { continue };
+        if (says(part) || says(&s.codec.to_ascii_lowercase())) && !s.format().is_empty() {
+            return Some(format!("{what}'s {part} ({}) can't be played on this box.", s.format()));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_a_title_did_not_play_names_the_stream_at_fault() {
+        let mut film = Item::default();
+        film.kind = Kind::Movie;
+        let s =
+            |kind: &str, codec: &str, profile: &str, is_default| MediaStream { kind: kind.into(), codec: codec.into(), profile: profile.into(), is_default };
+        let streams = [s("Video", "hevc", "Main 10", false), s("Audio", "ac3", "", false), s("Audio", "dts", "DTS-HD MA", true)];
+        // The default audio track is the one played.
+        assert_eq!(
+            why_not_played(&film, "Can't play this: no audio decoder for dts", &streams).as_deref(),
+            Some("This film's audio (DTS-HD MA) can't be played on this box.")
+        );
+        assert_eq!(
+            why_not_played(&film, "Can't play this: video decoder failed", &streams).as_deref(),
+            Some("This film's video (HEVC) can't be played on this box.")
+        );
+        // "dts" here isn't the codec, and nothing says decoding failed; a
+        // bare "Decoder not found" names nothing: the shell's word is enough.
+        assert_eq!(why_not_played(&film, "Can't play this: non monotonic pts/dts", &streams), None);
+        assert_eq!(why_not_played(&film, "Can't play this: Decoder not found", &streams), None);
+        let mut other = Item::default();
+        other.kind = Kind::Other;
+        let aac = [s("Audio", "aac", "LC", false)];
+        assert_eq!(why_not_played(&other, "unsupported audio codec", &aac).as_deref(), Some("This title's audio (AAC) can't be played on this box."));
+    }
 
     #[test]
     fn about_and_chapters_from_the_server() {

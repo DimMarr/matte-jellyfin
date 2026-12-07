@@ -14,6 +14,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   clear them). The sign-in of an earlier version is moved over: nobody is
   signed out by the update.
 
+### Fixed
+
+- A title that can't be played says why, naming its audio or video
+  format when that is what the box can't decode, and the server keeps
+  where the viewer was instead of hearing it stopped at 0.
+
 ## [0.2.0] - 2026-12-06
 
 ### Changed

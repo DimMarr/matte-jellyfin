@@ -135,6 +135,41 @@ pub struct Details {
     pub people: Vec<Person>,
     #[serde(deserialize_with = "or_default")]
     pub chapters: Vec<ChapterInfo>,
+    /// The file's video, audio and subtitle streams.
+    #[serde(deserialize_with = "or_default")]
+    pub media_streams: Vec<MediaStream>,
+}
+
+/// One stream of an item's file, as the server describes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaStream {
+    /// "Video", "Audio", "Subtitle"...
+    #[serde(rename = "Type", deserialize_with = "or_default")]
+    pub kind: String,
+    /// FFmpeg's name: "hevc", "dts", "subrip".
+    #[serde(deserialize_with = "or_default")]
+    pub codec: String,
+    /// A finer name when there is one: "DTS-HD MA", "Main 10", "LC".
+    #[serde(deserialize_with = "or_default")]
+    pub profile: String,
+    /// The one the player picks first among its kind.
+    pub is_default: bool,
+}
+
+impl MediaStream {
+    /// What a viewer would call its format: "DTS-HD MA", "TRUEHD", "AAC".
+    /// The profile only when it names the codec too ("DTS-HD MA" for dts,
+    /// never "LC" for aac or "Main 10" for hevc).
+    pub fn format(&self) -> String {
+        let codec = self.codec.trim().to_ascii_uppercase();
+        let profile = self.profile.trim();
+        if !codec.is_empty() && profile.to_ascii_uppercase().contains(&codec) {
+            profile.to_string()
+        } else {
+            codec
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -523,9 +558,9 @@ impl Api {
         }
     }
 
-    /// Genres, people and chapters of one item, for the player.
+    /// Genres, people, chapters and streams of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
-        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters", self.user_id()))
+        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
     }
 
     /// The poster, about `width` pixels wide.
