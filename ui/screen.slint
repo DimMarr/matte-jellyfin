@@ -16,6 +16,19 @@ export struct PosterTile {
     watched: bool,
 }
 
+// A row's name on Home, placed in the scrolled content.
+export struct HomeHead {
+    title: string,
+    y: length,
+}
+
+// A card on Home, placed in the scrolled content.
+export struct HomeCard {
+    tile: PosterTile,
+    x: length,
+    y: length,
+}
+
 component Breadcrumb {
     in property <string> text;
     height: 28px;
@@ -212,7 +225,9 @@ export component JellyfinScreen {
     in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
     in property <[NavEntry]> sections;
     in property <int> section;
-    in property <int> section-kind; // 0 a library, 1 search, 2 account
+    in property <int> section-kind; // 0 a library, 1 search, 2 account, 3 Home
+    in property <[HomeHead]> home-heads;
+    in property <[HomeCard]> home-cards;
     in property <bool> in-content;
     in property <bool> on-bar; // in the content, on the search bar
     in property <string> query;
@@ -247,7 +262,8 @@ export component JellyfinScreen {
 
     property <bool> setup: (root.place == 0 || root.place == 3) && !root.up-next;
     property <length> row-pitch: root.setup ? 120px : 96px;
-    property <bool> grid: root.place == 1 && root.section-kind != 2;
+    property <bool> grid: root.place == 1 && root.section-kind != 2 && root.section-kind != 3;
+    property <bool> home: root.place == 1 && root.section-kind == 3;
     property <bool> search: root.place == 1 && root.section-kind == 1;
     // Where the list or the grid starts.
     property <length> left: root.up-next ? 96px + 880px + 80px : root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
@@ -594,6 +610,21 @@ export component JellyfinScreen {
         clip: true;
         property <length> scroll-y: root.scroll;
         animate scroll-y { duration: Theme.row-scroll; easing: Theme.ease; }
+        for h in root.home ? root.home-heads : []: Text {
+            x: 24px;
+            y: h.y - parent.scroll-y;
+            text: h.title;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 30px;
+            font-weight: 600;
+        }
+        for c[i] in root.home ? root.home-cards : []: Poster {
+            x: c.x;
+            y: c.y - parent.scroll-y;
+            tile: c.tile;
+            focused: root.active && root.in-content && root.focus-index == i;
+        }
         for t[i] in root.grid ? root.tiles : []: Poster {
             property <int> n: root.first + i;
             // Narrower with the rail, so it fits in the margin.
@@ -602,7 +633,7 @@ export component JellyfinScreen {
             tile: t;
             focused: root.active && root.in-content && !root.on-bar && !root.on-rail && root.focus-index == self.n;
         }
-        for r[i] in root.grid ? [] : root.rows: ListRow {
+        for r[i] in root.grid || root.home ? [] : root.rows: ListRow {
             x: 24px;
             y: 24px + (root.first + i) * root.row-pitch - parent.scroll-y;
             width: root.list-width;

@@ -2,9 +2,9 @@
 
 import { Theme, Icons } from "@tvos/theme.slint";
 import { NavEntry, SettingRow } from "@tvos/types.slint";
-import { JellyfinScreen, PosterTile } from "screen.slint";
+import { JellyfinScreen, PosterTile, HomeHead, HomeCard } from "screen.slint";
 
-export { Icons, NavEntry, SettingRow, PosterTile }
+export { Icons, NavEntry, SettingRow, PosterTile, HomeHead, HomeCard }
 
 export component JellyfinWindow inherits Window {
     preferred-width: 1920px;
@@ -14,7 +14,7 @@ export component JellyfinWindow inherits Window {
 
     in property <bool> reduce-motion;
     in property <bool> active: true;
-    in property <string> back: "Home";
+    in property <string> back: "TV OS"; // Back leaves for the system's Home; "Home" is a section here
     in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
     in property <[NavEntry]> sections;
     in property <int> section;
@@ -30,6 +30,8 @@ export component JellyfinWindow inherits Window {
     in property <int> focus-index;
     in property <int> first;
     in property <[PosterTile]> tiles;
+    in property <[HomeHead]> home-heads;
+    in property <[HomeCard]> home-cards;
     in property <[SettingRow]> rows;
     in property <length> scroll;
     in property <string> heading;
@@ -73,6 +75,8 @@ export component JellyfinWindow inherits Window {
         focus-index: root.focus-index;
         first: root.first;
         tiles: root.tiles;
+        home-heads: root.home-heads;
+        home-cards: root.home-cards;
         rows: root.rows;
         scroll: root.scroll;
         title: root.heading;

@@ -35,8 +35,9 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 View { id: "v2".into(), name: "Shows".into(), kind: ViewKind::Shows },
             ];
             j.set_views(views);
-            j.libraries[0] = library(films());
-            j.libraries[1] = library(shows());
+            // Home is first.
+            j.libraries[1] = library(films());
+            j.libraries[2] = library(shows());
             for (n, i) in j.libraries.iter().flat_map(|l| l.items.iter()).enumerate() {
                 if i.has_poster() {
                     j.posters.insert(i.id.clone(), Some(poster(n)));
@@ -44,6 +45,20 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 }
             }
             j.nav.reset();
+        }
+        // Home: a film and an episode left in the middle, the next episode
+        // of a show, what is new in each library.
+        "home-demo" => {
+            let films = films();
+            let eps = episodes("Severance");
+            let shelf = |title: &str, kind, items: Vec<Item>| crate::Shelf { title: title.into(), kind, items };
+            j.home.rows = vec![
+                shelf("Continue watching", crate::ShelfKind::Resume, vec![films[1].clone(), eps[1].clone()]),
+                shelf("Next up", crate::ShelfKind::NextUp, vec![eps[3].clone()]),
+                shelf("Recently added in Films", crate::ShelfKind::Latest, films.iter().rev().take(8).cloned().collect()),
+                shelf("Recently added in Shows", crate::ShelfKind::Latest, shows()),
+            ];
+            (j.home.loaded, j.home.loading) = (true, false);
         }
         // What a search for "e" found, films and shows together.
         "search-demo" => {

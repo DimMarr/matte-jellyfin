@@ -8,6 +8,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Home**, the first section: *Continue watching* (films and episodes
+  left in the middle; OK resumes), *Next up* (OK plays the next
+  episode) and *Recently added in* each library (OK opens the page).
+  Empty rows aren't shown; each row keeps the card it was left on.
+  Home is fetched again after playback.
 - Subtitle files next to the video (`.srt`, `.ass`, `.vtt`) are offered
   in the player's Subtitles panel with the file's own tracks; a forced
   or default one is picked as the server says.
@@ -37,6 +42,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The app opens on Home. Back from the sections is labelled *TV OS*
+  (it leaves for the system's Home screen).
 - The sections are the server's own libraries, in the user's order
   ("Films", "Kids' films", "Anime"...), each with only its titles, then
   Search and Account. Film, show, collection and mixed libraries are

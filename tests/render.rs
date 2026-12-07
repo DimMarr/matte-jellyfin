@@ -45,7 +45,7 @@ fn jellyfin_asks_for_a_server_then_the_address() {
 
 #[test]
 fn the_library_is_a_grid_of_posters() {
-    let (p, _) = render("library", "library-demo right");
+    let (p, _) = render("library", "library-demo down right");
     // The first poster has the focus ring; the sections' pane is ground.
     assert_eq!(pixel(&p, 468, 400), FOCUS, "the focused poster's ring");
     assert_eq!(pixel(&p, 440, 900), GROUND);
@@ -55,26 +55,26 @@ fn the_library_is_a_grid_of_posters() {
 fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
     // Account > Sign out: Cancel is focused.
     for no in ["ok", "back"] {
-        let (_, log) = render("sign-out-no", &format!("library-demo down down down right down ok {no}"));
+        let (_, log) = render("sign-out-no", &format!("library-demo down down down down right down ok {no}"));
         assert!(!log.contains("Signed out"), "{no}: {log}");
     }
-    let (_, log) = render("sign-out-yes", "library-demo down down down right down ok down ok");
+    let (_, log) = render("sign-out-yes", "library-demo down down down down right down ok down ok");
     assert!(log.contains("Signed out of Jellyfin"), "{log}");
 }
 
 #[test]
 fn search_is_after_the_libraries_and_finds_films_and_shows() {
     // Below the libraries: Search; OK types what to look for.
-    let (_, log) = render("search", "library-demo down down ok");
+    let (_, log) = render("search", "library-demo down down down ok");
     assert!(log.contains(r#""title":"Search""#) && log.contains(r#""done_label":"Search""#), "{log}");
     // What was found: the first result has the focus, under the bar.
-    let (p, _) = render("found", "library-demo down down right search-demo down");
+    let (p, _) = render("found", "library-demo down down down right search-demo down");
     assert_eq!(pixel(&p, 468, 400), FOCUS, "the first result's ring");
 }
 
 #[test]
 fn a_film_plays_with_the_token_in_the_headers_only() {
-    let (_, log) = render("play", "library-demo right ok ok");
+    let (_, log) = render("play", "library-demo down right ok ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
     assert!(play.contains("/Videos/f000/stream?static=true"), "{play}");
     assert!(play.contains(r#""headers":[["Authorization","…"]]"#), "{play}");
@@ -84,34 +84,34 @@ fn a_film_plays_with_the_token_in_the_headers_only() {
 #[test]
 fn the_next_episode_is_counted_down_and_can_be_cancelled() {
     // Play now has the focus: OK plays it, from the start.
-    let (p, log) = render("next-now", "library-demo next-demo ok");
+    let (p, log) = render("next-now", "library-demo down next-demo ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
     assert!(play.contains("/Videos/e004/stream") && play.contains(r#""start_ms":0"#), "{play}");
     assert_ne!(pixel(&p, 1500, 620), FOCUS, "the countdown is gone");
     // Back, or Cancel: nothing plays.
     for no in ["back", "down ok"] {
-        let (_, log) = render("next-cancel", &format!("library-demo next-demo {no}"));
+        let (_, log) = render("next-cancel", &format!("library-demo down next-demo {no}"));
         assert!(!log.contains(r#""type":"play""#), "{no}: {log}");
     }
-    let (p, _) = render("next", "library-demo next-demo");
+    let (p, _) = render("next", "library-demo down next-demo");
     assert_eq!(pixel(&p, 1500, 620), FOCUS, "Play now is focused");
 }
 
 #[test]
 fn a_show_is_picked_up_from_its_page() {
     // A show's first button resumes where it was left: S2 · E2, at 10 min.
-    let (_, log) = render("show-resume", "library-demo down right ok page-demo ok");
+    let (_, log) = render("show-resume", "library-demo down down right ok page-demo ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
     assert!(play.contains("/Videos/e002/stream") && play.contains(r#""start_ms":600000"#), "{play}");
     // Marking a whole show is asked first; Back says no.
-    let (_, log) = render("show-mark", "library-demo down right ok page-demo down ok back");
+    let (_, log) = render("show-mark", "library-demo down down right ok page-demo down ok back");
     assert!(!log.contains(r#""type":"play""#) && !log.contains("Marked"), "{log}");
 }
 
 #[test]
 fn a_library_is_sorted_from_its_bar_and_the_sort_is_kept() {
     // Up from the first row: the sort bar; OK lists the sorts, Date added.
-    let (_, _) = render("sort", "library-demo right up ok down ok");
+    let (_, _) = render("sort", "library-demo down right up ok down ok");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-sort");
     let kept = std::fs::read_to_string(dir.join("sort.json")).expect("sort.json");
     assert!(kept.contains(r#""v1":{"by":"DateAdded","descending":true}"#), "{kept}");
@@ -121,7 +121,19 @@ fn a_library_is_sorted_from_its_bar_and_the_sort_is_kept() {
 fn the_letter_rail_is_right_of_the_last_column() {
     // From the row's last poster, Right: the rail, on that poster's letter
     // (E), then Down to F. The poster loses the focus.
-    let (p, _) = render("rail", "library-demo right right right right right right down");
+    let (p, _) = render("rail", "library-demo down right right right right right right down");
     assert_eq!(pixel(&p, 1800, 470), FOCUS, "F on the rail is focused");
     assert_ne!(pixel(&p, 1580, 400), FOCUS, "the poster isn't");
+}
+
+#[test]
+fn home_comes_first_and_resumes_what_was_left() {
+    // Home is the first section: its first card resumes the film at 1 h.
+    let (_, log) = render("home-resume", "library-demo home-demo right ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains("/Videos/f001/stream") && play.contains(r#""start_ms":3600000"#), "{play}");
+    // Down to Next up, back up: Continue watching's second card is kept.
+    let (_, log) = render("home-rows", "library-demo home-demo right right down up ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains("/Videos/e002/stream"), "{play}");
 }

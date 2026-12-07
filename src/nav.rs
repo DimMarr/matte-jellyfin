@@ -26,7 +26,7 @@ pub enum Place {
     Over,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Counts {
     pub place: Place,
     /// Rows or posters of what is open.
@@ -36,6 +36,8 @@ pub struct Counts {
     pub rail: Option<usize>,
     /// The key is held.
     pub held: bool,
+    /// On Home: the cards of each of its rows shown.
+    pub home: Vec<usize>,
 }
 
 /// Rows a held key moves at a time: about a screen.
@@ -53,6 +55,8 @@ pub enum Effect {
     Sort,
     /// OK on the rail: the first title of this letter.
     Jump(usize),
+    /// OK on Home's card `.1` of row `.0`.
+    Home(usize, usize),
     /// Back on a page or the code: close it.
     Parent,
 }
@@ -85,6 +89,9 @@ pub struct Nav {
     pub letter: usize,
     /// Poster or row focused in the section.
     pub item: usize,
+    /// On Home: the row focused, and the card each row was left on.
+    pub home_row: usize,
+    pub home_cols: Vec<usize>,
     /// Row focused in the setup list or on the page.
     pub row: usize,
     /// Rows to come back to, one per page below.
@@ -94,7 +101,19 @@ pub struct Nav {
 /// On the first library: searching is a choice, not where one starts.
 impl Default for Nav {
     fn default() -> Self {
-        Self { sections: 2, section: 0, in_content: false, on_bar: false, on_rail: false, letter: 0, item: 0, row: 0, rows: Vec::new() }
+        Self {
+            sections: 2,
+            section: 0,
+            in_content: false,
+            on_bar: false,
+            on_rail: false,
+            letter: 0,
+            item: 0,
+            home_row: 0,
+            home_cols: Vec::new(),
+            row: 0,
+            rows: Vec::new(),
+        }
     }
 }
 
@@ -188,6 +207,9 @@ impl Nav {
                 _ => vec![],
             };
         }
+        if !c.home.is_empty() {
+            return self.home(action, &c.home);
+        }
         if self.on_rail {
             return match action {
                 Action::Up | Action::Down => {
@@ -260,6 +282,41 @@ impl Nav {
         }
     }
 
+    /// Home's rows of cards: Up and Down between rows, each back on the
+    /// card it was left on; Left from the first card to the sections.
+    fn home(&mut self, action: Action, rows: &[usize]) -> Vec<Step> {
+        self.home_cols.resize(rows.len(), 0);
+        let r = self.home_row.min(rows.len() - 1);
+        let col = self.home_cols[r].min(rows[r].saturating_sub(1));
+        let moved = vec![Step::Moved];
+        match action {
+            Action::Up | Action::Down => {
+                let d = if action == Action::Up { -1 } else { 1 };
+                match step(r, rows.len(), d) {
+                    Some(n) => {
+                        self.home_row = n;
+                        moved
+                    }
+                    None => vec![],
+                }
+            }
+            Action::Left if col > 0 => {
+                self.home_cols[r] = col - 1;
+                moved
+            }
+            Action::Left | Action::Back => {
+                self.in_content = false;
+                moved
+            }
+            Action::Right if col + 1 < rows[r] => {
+                self.home_cols[r] = col + 1;
+                moved
+            }
+            Action::Ok => vec![Step::Do(Effect::Home(r, col))],
+            _ => vec![],
+        }
+    }
+
     /// On the sections, the one last open.
     pub fn launch(&mut self) {
         self.in_content = false;
@@ -310,6 +367,13 @@ impl Nav {
                 }
                 self.in_content &= c.items > 0 || self.on_bar;
                 self.on_rail &= self.in_content && !self.on_bar && c.rail.is_some();
+                if !c.home.is_empty() {
+                    self.home_row = self.home_row.min(c.home.len() - 1);
+                    self.home_cols.resize(c.home.len(), 0);
+                    for (col, n) in self.home_cols.iter_mut().zip(&c.home) {
+                        *col = (*col).min(n.saturating_sub(1));
+                    }
+                }
             }
             // A page still loading has no rows: the focus to come back to
             // must survive that, so it is only kept within a filled list.
@@ -452,6 +516,25 @@ mod tests {
         assert_eq!(j.item, 21, "the last row, same column");
         j.handle(Action::Up, &held);
         assert_eq!(j.item, 11);
+    }
+
+    #[test]
+    fn home_rows_remember_their_card() {
+        let c = Counts { home: vec![3, 8], ..at(Place::Library, 2) };
+        let mut j = Nav { in_content: true, ..Nav::with(2) };
+        j.handle(Action::Right, &c);
+        j.handle(Action::Right, &c);
+        assert!(j.handle(Action::Right, &c).is_empty(), "the row's end");
+        j.handle(Action::Down, &c);
+        assert_eq!((j.home_row, j.home_cols[1]), (1, 0), "the next row, at its own card");
+        j.handle(Action::Right, &c);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Home(1, 1))]);
+        j.handle(Action::Up, &c);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Home(0, 2))], "back on the card it was left on");
+        for _ in 0..3 {
+            j.handle(Action::Left, &c);
+        }
+        assert!(!j.in_content, "left of the first card: the sections");
     }
 
     #[test]

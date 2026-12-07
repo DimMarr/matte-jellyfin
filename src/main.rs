@@ -75,6 +75,38 @@ const STILL: (u32, u32) = (880, 495);
 /// Under the countdown.
 const UP_NEXT_LIST_TOP: f32 = 560.0;
 
+/// Home's rows, as last heard.
+#[derive(Default)]
+struct Home {
+    rows: Vec<Shelf>,
+    loading: bool,
+    /// Asked once: an empty Home is then really empty.
+    loaded: bool,
+}
+
+/// A row of Home.
+struct Shelf {
+    title: String,
+    kind: ShelfKind,
+    items: Vec<Item>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShelfKind {
+    /// Left in the middle: OK resumes it.
+    Resume,
+    /// The next episode of each show being watched: OK plays it.
+    NextUp,
+    /// New in a library: OK opens its page.
+    Latest,
+}
+
+/// Cards in each row of Home.
+const SHELF: usize = 16;
+/// Home's rows: their name, then posters.
+const HOME_ROW: f32 = 528.0;
+const HOME_HEADING: f32 = 52.0;
+
 /// Films or shows, loaded a page at a time.
 #[derive(Default)]
 struct Library {
@@ -360,6 +392,7 @@ struct Jellyfin {
     query: String,
     /// The remote's key is held.
     held: bool,
+    home: Home,
     /// Counts the sorts chosen: answers for an older one are dropped.
     sortings: u64,
     /// How each library is sorted, by its id.
@@ -395,6 +428,8 @@ struct Jellyfin {
     /// Counts the next episode down.
     ticker: slint::Timer,
     m_tiles: Rc<VecModel<PosterTile>>,
+    m_heads: Rc<VecModel<HomeHead>>,
+    m_home: Rc<VecModel<HomeCard>>,
     m_rows: Rc<VecModel<SettingRow>>,
 }
 
@@ -445,6 +480,9 @@ fn main() {
     let m_tiles = Rc::new(VecModel::default());
     let m_rows = Rc::new(VecModel::default());
     ui.set_tiles(ModelRc::from(m_tiles.clone()));
+    let (m_heads, m_home) = (Rc::new(VecModel::default()), Rc::new(VecModel::default()));
+    ui.set_home_heads(ModelRc::from(m_heads.clone()));
+    ui.set_home_cards(ModelRc::from(m_home.clone()));
     ui.set_rows(ModelRc::from(m_rows.clone()));
     let path = app.data_dir().join("jellyfin.json");
     let jellyfin = Jellyfin {
@@ -462,6 +500,7 @@ fn main() {
         views: Vec::new(),
         held: false,
         sortings: 0,
+        home: Home::default(),
         sorts: sort::load(&app.data_dir().join("sort.json")),
         told_no_library: false,
         libraries: no_libraries(),
@@ -485,6 +524,8 @@ fn main() {
         tell: None,
         ticker: slint::Timer::default(),
         m_tiles,
+        m_heads,
+        m_home,
         m_rows,
     };
     JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
@@ -741,6 +782,7 @@ impl Jellyfin {
         self.over.clear();
         self.attempt += 1;
         self.views.clear();
+        self.home = Home::default();
         self.told_no_library = false;
         self.libraries = no_libraries();
         self.nav.sections = 2;
@@ -877,9 +919,8 @@ impl Jellyfin {
     fn load_views(&mut self) {
         if self.views.is_empty() {
             let cached = self.views_key().and_then(|k| views_cache::load(&self.views_path(), &k));
-            if let Some(v) = cached {
-                self.set_views(v);
-            }
+            // Home at least, at once.
+            self.set_views(cached.unwrap_or_default());
         }
         self.ask(
             |api| api.views(),
@@ -895,7 +936,7 @@ impl Jellyfin {
                 }
                 // Search and Account still work; the libraries come back
                 // with the next start.
-                Err(e) if j.views.is_empty() => j.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
+                Err(e) if j.views.len() <= 1 => j.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
                 Err(e) => log::warn!("jellyfin: libraries: {}", explain(&e)),
             },
         );
@@ -912,7 +953,8 @@ impl Jellyfin {
 
     /// The sections become `views`, then Search and Account. What was
     /// loaded of a library still listed is kept, and so is the focus on it.
-    fn set_views(&mut self, views: Vec<View>) {
+    fn set_views(&mut self, server: Vec<View>) {
+        let views: Vec<View> = std::iter::once(View::home()).chain(server).collect();
         if views == self.views && self.libraries.len() == views.len() + 2 {
             return;
         }
@@ -953,7 +995,7 @@ impl Jellyfin {
     /// focused poster's letter.
     fn rail(&self) -> Option<usize> {
         let l = self.libraries.get(self.nav.section)?;
-        self.views.get(self.nav.section)?;
+        self.library_view()?;
         if self.place() != Place::Library || self.sort().by != sort::By::Name || l.items.is_empty() {
             return None;
         }
@@ -962,7 +1004,7 @@ impl Jellyfin {
 
     /// OK on letter `i` of the rail: its first title, once loaded that far.
     fn jump(&mut self, i: usize) {
-        let Some(view) = self.views.get(self.nav.section).cloned() else { return };
+        let Some(view) = self.library_view().cloned() else { return };
         let (descending, sortings) = (self.sort().descending, self.sortings);
         let id = view.id.clone();
         self.ask(
@@ -998,15 +1040,76 @@ impl Jellyfin {
         }
     }
 
+    /// The library in front: not Home, Search or Account.
+    fn library_view(&self) -> Option<&View> {
+        self.views.get(self.nav.section).filter(|v| v.kind != ViewKind::Home)
+    }
+
+    fn on_home(&self) -> bool {
+        self.views.get(self.nav.section).is_some_and(|v| v.kind == ViewKind::Home)
+    }
+
     /// How the library in front is sorted.
     fn sort(&self) -> sort::Sort {
-        self.views.get(self.nav.section).and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
+        self.library_view().and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
+    }
+
+    /// Home's rows again; what it shows stays until they come.
+    fn load_home(&mut self) {
+        if self.home.loading || self.session.user.is_none() {
+            return;
+        }
+        self.home.loading = true;
+        let views: Vec<View> = self.views.iter().filter(|v| v.kind != ViewKind::Home).cloned().collect();
+        self.ask(
+            move |api| {
+                let mut rows = vec![
+                    Shelf { title: "Continue watching".into(), kind: ShelfKind::Resume, items: api.resume(SHELF)?.items },
+                    Shelf { title: "Next up".into(), kind: ShelfKind::NextUp, items: api.next_up(SHELF)?.items },
+                ];
+                for v in &views {
+                    // A library that fails leaves only its own row out.
+                    match api.latest(v, SHELF) {
+                        Ok(items) => rows.push(Shelf { title: format!("Recently added in {}", v.name), kind: ShelfKind::Latest, items }),
+                        Err(e) => log::info!("jellyfin: latest in a library: {}", explain(&e)),
+                    }
+                }
+                Ok(rows)
+            },
+            |j, r| {
+                j.home.loading = false;
+                match r {
+                    Ok(rows) => {
+                        j.home.rows = rows.into_iter().filter(|r| !r.items.is_empty()).collect();
+                        j.home.loaded = true;
+                    }
+                    Err(e) if !j.home.loaded => {
+                        j.home.loaded = true;
+                        j.app.notify(format!("Jellyfin couldn't fetch Home. {}", explain(&e)), Tone::Info);
+                    }
+                    Err(e) => log::warn!("jellyfin: Home: {}", explain(&e)),
+                }
+            },
+        );
+    }
+
+    /// OK on a card of Home.
+    fn home_open(&mut self, row: usize, col: usize) {
+        let Some(s) = self.home.rows.get(row) else { return };
+        let Some(item) = s.items.get(col).cloned() else { return };
+        match s.kind {
+            ShelfKind::Resume | ShelfKind::NextUp => {
+                let at = item.resume_ms();
+                self.play(item, at);
+            }
+            ShelfKind::Latest => self.open(item, String::new()),
+        }
     }
 
     /// The library in front, sorted by `by` (again: the other way round),
     /// from its first poster.
     fn sorted(&mut self, by: sort::By) {
-        let Some(id) = self.views.get(self.nav.section).map(|v| v.id.clone()) else { return };
+        let Some(id) = self.library_view().map(|v| v.id.clone()) else { return };
         let s = self.sort().chosen(by);
         self.sorts.insert(id, s);
         self.sortings += 1;
@@ -1028,6 +1131,7 @@ impl Jellyfin {
             .map(|v| NavEntry {
                 label: v.name.as_str().into(),
                 icon: match v.kind {
+                    ViewKind::Home => icons.get_play(),
                     ViewKind::Films => icons.get_film(),
                     ViewKind::Shows => icons.get_tv(),
                     ViewKind::Collections => icons.get_folder(),
@@ -1059,6 +1163,12 @@ impl Jellyfin {
     /// The first page of the section in front, or the next one when focus
     /// nears the end of what is loaded.
     fn load_section(&mut self) {
+        if self.on_home() {
+            if !self.home.loaded {
+                self.load_home();
+            }
+            return;
+        }
         let section = self.nav.section;
         let item = self.nav.item;
         let searching = self.nav.on_search();
@@ -1735,13 +1845,21 @@ impl Jellyfin {
             (Place::Library, Some(l)) if !account => l.items.len(),
             _ => self.rows().len(),
         };
-        Counts { place, items, rail: self.rail(), held: self.held }
+        if place == Place::Library && self.on_home() {
+            let home: Vec<usize> = self.home.rows.iter().map(|r| r.items.len()).collect();
+            return Counts { place, items: home.len(), home, ..Default::default() };
+        }
+        Counts { place, items, rail: self.rail(), held: self.held, home: Vec::new() }
     }
 
     // --------------------------------------------------------- effects ----
 
     fn effect(&mut self, e: Effect) {
         match e {
+            Effect::Section(_) if self.on_home() => {
+                self.scroll = 0.0;
+                self.load_home();
+            }
             Effect::Section(_) => {
                 self.scroll = 0.0;
                 // Coming back to a section that failed tries again.
@@ -1751,7 +1869,7 @@ impl Jellyfin {
                 self.load_section();
             }
             Effect::Search => self.type_text(Typing::Search, self.query.clone(), ""),
-            Effect::Sort if self.views.get(self.nav.section).is_some() => {
+            Effect::Sort if self.library_view().is_some() => {
                 // On the sort in use: OK turns it around.
                 let at = sort::By::ALL.iter().position(|b| *b == self.sort().by).unwrap_or(0);
                 self.open_over(Over::Sort);
@@ -1759,6 +1877,7 @@ impl Jellyfin {
             }
             Effect::Sort => {}
             Effect::Jump(i) => self.jump(i),
+            Effect::Home(r, c) => self.home_open(r, c),
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent => {
                 self.pages.pop();
@@ -2091,7 +2210,12 @@ impl Jellyfin {
             }
             // Next up changes with what was watched, once the server has
             // heard where it stopped.
-            slint::Timer::single_shot(NEXT_UP_AFTER_PLAYBACK, || with(|j| j.refresh_next_up()));
+            slint::Timer::single_shot(NEXT_UP_AFTER_PLAYBACK, || {
+                with(|j| {
+                    j.refresh_next_up();
+                    j.load_home();
+                })
+            });
         }
     }
 
@@ -2329,6 +2453,56 @@ impl Jellyfin {
         None
     }
 
+    /// Home's rows near the screen: their names, and their cards placed
+    /// (each row scrolled to the card it is on); the focused card's index.
+    fn home_cards(&mut self, top: f32) -> (Vec<HomeHead>, Vec<HomeCard>, i32) {
+        let n = self.home.rows.len();
+        let row = self.nav.home_row.min(n.saturating_sub(1));
+        let scroll = self.scroll_to(row, n, HOME_ROW, top);
+        let (mut heads, mut cards, mut focus) = (Vec::new(), Vec::new(), -1);
+        let shown: Vec<(usize, String, Vec<Item>)> = self
+            .home
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(r, _)| {
+                let y = *r as f32 * HOME_ROW - scroll;
+                y > -HOME_ROW && y < 1080.0 - top
+            })
+            .map(|(r, s)| (r, s.title.clone(), s.items.clone()))
+            .collect();
+        for (r, title, items) in shown {
+            let y = 24.0 + r as f32 * HOME_ROW;
+            heads.push(HomeHead { title: title.into(), y });
+            let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
+            let first = col.saturating_sub(COLUMNS - 1);
+            for (c, i) in items.iter().enumerate().skip(first).take(COLUMNS + 1) {
+                let poster = self.poster(&i.poster_item());
+                let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
+                    (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => (i.series_name.clone(), format!("S{s} · E{e}")),
+                    (Kind::Series, _, _) => (i.name.clone(), i.unplayed().filter(|n| *n > 0).map(|n| plural(n, "new episode")).unwrap_or_default()),
+                    _ => (i.name.clone(), i.production_year.map(|y| y.to_string()).unwrap_or_default()),
+                };
+                if r == row && c == col && self.nav.in_content {
+                    focus = cards.len() as i32;
+                }
+                cards.push(HomeCard {
+                    tile: PosterTile {
+                        title: name.into(),
+                        subtitle: sub.into(),
+                        has_poster: poster.is_some(),
+                        poster: poster.unwrap_or_default(),
+                        progress: i.progress(),
+                        watched: i.played(),
+                    },
+                    x: 24.0 + (c - first) as f32 * 278.0,
+                    y: y + HOME_HEADING,
+                });
+            }
+        }
+        (heads, cards, focus)
+    }
+
     /// Scroll so that row `row` of `n`, `pitch` high, shows with a little
     /// of its neighbours.
     fn scroll_to(&mut self, row: usize, n: usize, pitch: f32, top: f32) -> f32 {
@@ -2349,7 +2523,8 @@ impl Jellyfin {
         let Some(ui) = self.ui.upgrade() else { return };
         let place = self.place();
         let section = self.nav.section;
-        let grid = place == Place::Library && section != self.nav.account();
+        let home = place == Place::Library && self.on_home();
+        let grid = place == Place::Library && section != self.nav.account() && !home;
         let searching = self.nav.on_search();
         let next = match self.over.last() {
             Some(Over::Next(n)) => Some((n.item.clone(), n.left(), n.still.clone(), n.progress())),
@@ -2366,7 +2541,9 @@ impl Jellyfin {
         };
         ui.set_place(place as i32);
         ui.set_section(section as i32);
-        ui.set_section_kind(if searching {
+        ui.set_section_kind(if home {
+            3
+        } else if searching {
             1
         } else if section == self.nav.account() {
             2
@@ -2427,6 +2604,16 @@ impl Jellyfin {
                     (None, true) => "Connecting…".into(),
                     _ => String::new(),
                 };
+            }
+            Place::Library if home => {
+                title = "Home".into();
+                if self.home.rows.is_empty() {
+                    empty = if self.home.loaded {
+                        "Films and episodes you start, and what is new in your libraries, show here.".into()
+                    } else {
+                        "Loading…".into()
+                    };
+                }
             }
             Place::Library => {
                 let view = self.views.get(section);
@@ -2496,6 +2683,14 @@ impl Jellyfin {
             ui.set_poster(poster.unwrap_or_default());
         }
 
+        if home {
+            let (heads, tiles, focus) = self.home_cards(top);
+            update_model(&self.m_heads, heads);
+            update_model(&self.m_home, tiles);
+            ui.set_focus_index(focus);
+            ui.set_scroll(self.scroll);
+            return;
+        }
         if grid {
             let n = self.libraries[section].items.len();
             let item = self.nav.item;
