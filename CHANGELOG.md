@@ -14,6 +14,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on the page. Nothing starts after a show's last episode. With Reduce
   motion on, the countdown is only the number.
 
+### Changed
+
+- The sign-in and Home's *Next up* stills are kept in TV OS's
+  LocalStorage, the player's posters in its CacheStorage, which TV OS may
+  empty when it needs room (Settings > Apps > Jellyfin shows both and can
+  clear them). The sign-in of an earlier version is moved over: nobody is
+  signed out by the update.
+
 ### Fixed
 
 - A title that can't be played says why, naming its audio or video

@@ -242,7 +242,6 @@ struct Jellyfin {
     app: App,
     ui: slint::Weak<JellyfinWindow>,
     nav: Nav,
-    path: PathBuf,
     session: Session,
     http: Client,
     /// Bumped when the server, the user or what is open changes: answers
@@ -345,13 +344,17 @@ fn main() {
     let m_rows = Rc::new(VecModel::default());
     ui.set_tiles(ModelRc::from(m_tiles.clone()));
     ui.set_rows(ModelRc::from(m_rows.clone()));
-    let path = app.data_dir().join("jellyfin.json");
+    Session::migrate(app.data_dir(), app.local_storage());
+    // Posters and stills were kept in the data folder before LocalStorage
+    // and CacheStorage: fetched again where they belong now.
+    for old in [playing::OLD_DIR, next_up::OLD_DIR] {
+        let _ = std::fs::remove_dir_all(app.data_dir().join(old));
+    }
     let jellyfin = Jellyfin {
         app: app.clone(),
         ui: ui.as_weak(),
         nav: Nav::default(),
-        session: Session::load(&path),
-        path,
+        session: Session::load(app.local_storage()),
         http: Client::default(),
         epoch: 0,
         busy: false,
@@ -718,8 +721,8 @@ impl Jellyfin {
     }
 
     fn save(&mut self) {
-        if let Err(e) = self.session.save(&self.path) {
-            log::error!("jellyfin: can't save {}: {e}", self.path.display());
+        if let Err(e) = self.session.save(self.app.local_storage()) {
+            log::error!("jellyfin: can't save the session: {e}");
             self.app.notify("Jellyfin couldn't save your sign-in. Try again.", Tone::Warning);
         }
     }
@@ -1093,7 +1096,7 @@ impl Jellyfin {
         self.nav.reset();
         // Home's row was this account's.
         self.app.unpublish(next_up::CHANNEL);
-        next_up::forget(&next_up::dir(self.app.data_dir()));
+        next_up::forget(self.app.local_storage());
         if missed {
             self.app.notify(why, Tone::Info);
         } else {
@@ -1442,10 +1445,10 @@ impl Jellyfin {
             return self.start_playing(item, at_ms, None);
         }
         self.starting = true;
-        let dir = playing::dir(self.app.data_dir());
+        let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, &dir),
+            move |api| playing::fetch(&api, &it, &cache),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -1465,7 +1468,7 @@ impl Jellyfin {
             None => (None, vec![], vec![]),
         };
         // The token goes in the headers: the URL is logged and shown.
-        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters });
+        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters, ..Default::default() });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });
     }
@@ -1659,9 +1662,9 @@ impl Jellyfin {
         if self.session.user.is_none() {
             return;
         }
-        let dir = next_up::dir(self.app.data_dir());
+        let store = self.app.local_storage().clone();
         self.ask(
-            move |api| next_up::fetch(&api, &dir),
+            move |api| next_up::fetch(&api, &store),
             |j, r| match r {
                 Ok(items) if items.is_empty() => j.app.unpublish(next_up::CHANNEL),
                 Ok(items) => j.app.publish(next_up::channel(&items)),

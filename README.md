@@ -90,7 +90,7 @@ Restart the box: Jellyfin is on Home.
 
 **Your password and token.** The password is typed on the system's own
 keyboard and only ever reaches this app, which sends it to your server and
-keeps only the access token (in its data folder, readable by it alone).
+keeps only the access token (in its LocalStorage, readable by it alone).
 The token travels in a header, never in a URL, and never appears in a log.
 Plain HTTP is allowed only to a server on your home network, and the
 sign-in page says *Not encrypted* when it is.
