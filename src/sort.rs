@@ -106,9 +106,58 @@ pub fn save(path: &Path, sorts: &HashMap<String, Sort>) {
     }
 }
 
+/// The letter rail's marks: `#` (anything before A), then A to Z.
+pub const LETTERS: usize = 27;
+
+/// The rail's mark for `i`.
+pub fn mark(i: usize) -> char {
+    if i == 0 {
+        '#'
+    } else {
+        (b'A' + (i as u8 - 1).min(25)) as char
+    }
+}
+
+/// Where `name` is on the rail, as the server sorts names: without a
+/// leading article ("The Shawshank Redemption" is at S).
+pub fn letter(name: &str) -> usize {
+    let low = name.trim_start().to_lowercase();
+    let rest = ["the ", "a ", "an "].iter().find_map(|a| low.strip_prefix(a)).unwrap_or(&low);
+    match rest.trim_start().chars().next() {
+        Some(c @ 'a'..='z') => (c as u8 - b'a') as usize + 1,
+        _ => 0,
+    }
+}
+
+/// How to count the titles before mark `i` in a library sorted by name:
+/// the filter for `/Items` (None: there are none).
+pub fn before(i: usize, descending: bool) -> Option<String> {
+    match (descending, i) {
+        (false, 0) => None,
+        (false, i) => Some(format!("nameLessThan={}", mark(i))),
+        // Z to A: what sorts after this letter comes first.
+        (true, i) if i + 1 < LETTERS => Some(format!("nameStartsWithOrGreater={}", mark(i + 1))),
+        (true, _) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_are_on_the_rail_by_their_sort_name() {
+        assert_eq!(mark(letter("The Shawshank Redemption")), 'S');
+        assert_eq!(mark(letter("an Education")), 'E');
+        assert_eq!(mark(letter("Arrival")), 'A');
+        assert_eq!(mark(letter("2001: A Space Odyssey")), '#');
+        assert_eq!(mark(letter("Él")), '#');
+        assert_eq!(before(0, false), None);
+        assert_eq!(before(19, false).as_deref(), Some("nameLessThan=S"));
+        assert_eq!(before(19, true).as_deref(), Some("nameStartsWithOrGreater=T"));
+        assert_eq!(before(26, true), None, "Z comes first from Z to A");
+        assert_eq!(before(0, true).as_deref(), Some("nameStartsWithOrGreater=A"));
+    }
 
     #[test]
     fn choosing_a_sort_twice_turns_it_around() {

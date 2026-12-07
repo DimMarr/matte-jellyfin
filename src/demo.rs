@@ -92,7 +92,7 @@ fn user(name: &str, has_password: bool) -> PublicUser {
 }
 
 fn library(items: Vec<Item>) -> Library {
-    Library { next: Some(items.len()), total: items.len(), items, loading: false, error: None }
+    Library { next: Some(items.len()), total: items.len(), items, loading: false, error: None, want: None }
 }
 
 /// An item as the server would send it.

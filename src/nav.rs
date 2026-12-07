@@ -31,7 +31,15 @@ pub struct Counts {
     pub place: Place,
     /// Rows or posters of what is open.
     pub items: usize,
+    /// The posters have a letter rail (a library sorted by name): the
+    /// focused poster's letter.
+    pub rail: Option<usize>,
+    /// The key is held.
+    pub held: bool,
 }
+
+/// Rows a held key moves at a time: about a screen.
+pub const HELD_ROWS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -43,6 +51,8 @@ pub enum Effect {
     Search,
     /// OK on a library's sort bar: choose how it is sorted.
     Sort,
+    /// OK on the rail: the first title of this letter.
+    Jump(usize),
     /// Back on a page or the code: close it.
     Parent,
 }
@@ -69,6 +79,10 @@ pub struct Nav {
     /// There, on the bar above the posters: Search's, or a library's
     /// sort.
     pub on_bar: bool,
+    /// On the letter rail at the posters' right.
+    pub on_rail: bool,
+    /// The rail's letter focused there.
+    pub letter: usize,
     /// Poster or row focused in the section.
     pub item: usize,
     /// Row focused in the setup list or on the page.
@@ -80,7 +94,7 @@ pub struct Nav {
 /// On the first library: searching is a choice, not where one starts.
 impl Default for Nav {
     fn default() -> Self {
-        Self { sections: 2, section: 0, in_content: false, on_bar: false, item: 0, row: 0, rows: Vec::new() }
+        Self { sections: 2, section: 0, in_content: false, on_bar: false, on_rail: false, letter: 0, item: 0, row: 0, rows: Vec::new() }
     }
 }
 
@@ -126,7 +140,8 @@ impl Nav {
         }
     }
 
-    fn library(&mut self, action: Action, n: usize) -> Vec<Step> {
+    fn library(&mut self, action: Action, c: &Counts) -> Vec<Step> {
+        let n = c.items;
         let moved = vec![Step::Moved];
         if !self.in_content {
             return match action {
@@ -173,7 +188,47 @@ impl Nav {
                 _ => vec![],
             };
         }
+        if self.on_rail {
+            return match action {
+                Action::Up | Action::Down => {
+                    let d = if action == Action::Up { -1 } else { 1 };
+                    match step(self.letter, crate::sort::LETTERS, d) {
+                        Some(l) => {
+                            self.letter = l;
+                            moved
+                        }
+                        None => vec![],
+                    }
+                }
+                Action::Ok => vec![Step::Do(Effect::Jump(self.letter))],
+                Action::Left | Action::Back => {
+                    self.on_rail = false;
+                    moved
+                }
+                _ => vec![],
+            };
+        }
         let (i, columns) = (self.item, self.columns());
+        // The row's last poster: the rail is next.
+        if let (Action::Right, Some(l)) = (action, c.rail) {
+            if i % columns + 1 == columns || i + 1 >= n {
+                (self.on_rail, self.letter) = (true, l);
+                return moved;
+            }
+        }
+        // Held: a screen at a time, in the same column where it can.
+        let rows = if c.held { HELD_ROWS } else { 1 };
+        if action == Action::Down && rows > 1 && i + columns < n {
+            self.item = (i + rows * columns).min(n - 1);
+            if self.item / columns == (n - 1) / columns && self.item % columns != i % columns {
+                self.item = ((n - 1) / columns * columns + i % columns).min(n - 1);
+            }
+            return moved;
+        }
+        if action == Action::Up && rows > 1 && i >= rows * columns {
+            self.item = i - rows * columns;
+            return moved;
+        }
         if action == Action::Up && self.section != self.account() && i < columns {
             self.on_bar = true;
             return moved;
@@ -209,6 +264,7 @@ impl Nav {
     pub fn launch(&mut self) {
         self.in_content = false;
         self.on_bar = false;
+        self.on_rail = false;
         self.row = 0;
         self.rows.clear();
     }
@@ -216,7 +272,7 @@ impl Nav {
     /// One remote action.
     pub fn handle(&mut self, action: Action, c: &Counts) -> Vec<Step> {
         if c.place == Place::Library {
-            return self.library(action, c.items);
+            return self.library(action, c);
         }
         match action {
             Action::Up | Action::Down => {
@@ -253,6 +309,7 @@ impl Nav {
                     self.on_bar = self.in_content;
                 }
                 self.in_content &= c.items > 0 || self.on_bar;
+                self.on_rail &= self.in_content && !self.on_bar && c.rail.is_some();
             }
             // A page still loading has no rows: the focus to come back to
             // must survive that, so it is only kept within a filled list.
@@ -267,7 +324,7 @@ mod tests {
     use super::*;
 
     fn at(place: Place, items: usize) -> Counts {
-        Counts { place, items }
+        Counts { place, items, ..Default::default() }
     }
 
     #[test]
@@ -362,6 +419,39 @@ mod tests {
         let mut a = Nav { section: 3, in_content: true, ..Nav::with(2) };
         a.handle(Action::Up, &at(Place::Library, 3));
         assert!(!a.on_bar, "Account has no bar");
+    }
+
+    #[test]
+    fn the_letter_rail_is_right_of_the_last_column() {
+        let c = Counts { rail: Some(3), ..at(Place::Library, 40) };
+        let mut j = Nav { in_content: true, ..Nav::with(2) };
+        j.handle(Action::Right, &c);
+        assert!(!j.on_rail, "not from the first column");
+        for _ in 0..3 {
+            j.handle(Action::Right, &c);
+        }
+        assert_eq!(j.item, 4);
+        j.handle(Action::Right, &c);
+        assert_eq!((j.on_rail, j.letter), (true, 3), "on the focused poster's letter");
+        j.handle(Action::Down, &c);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Jump(4))]);
+        j.handle(Action::Left, &c);
+        assert!(!j.on_rail && j.item == 4, "back where it was");
+        // Sorted otherwise: no rail.
+        let none = at(Place::Library, 40);
+        assert!(j.handle(Action::Right, &none).is_empty());
+    }
+
+    #[test]
+    fn a_held_key_moves_a_screen_at_a_time() {
+        let held = Counts { held: true, ..at(Place::Library, 23) };
+        let mut j = Nav { in_content: true, item: 1, ..Nav::with(2) };
+        j.handle(Action::Down, &held);
+        assert_eq!(j.item, 1 + HELD_ROWS * COLUMNS);
+        j.handle(Action::Down, &held);
+        assert_eq!(j.item, 21, "the last row, same column");
+        j.handle(Action::Up, &held);
+        assert_eq!(j.item, 11);
     }
 
     #[test]

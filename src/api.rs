@@ -623,6 +623,20 @@ impl Api {
         ))
     }
 
+    /// How many titles of a library sorted by name come before letter `i`
+    /// of the rail (`sort::LETTERS`): where it starts in the grid.
+    pub fn letter_index(&self, view: &View, i: usize, descending: bool) -> Result<usize, Error> {
+        let Some(filter) = crate::sort::before(i, descending) else { return Ok(0) };
+        Ok(self
+            .items(&format!(
+                "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{filter}&limit=0",
+                self.user_id(),
+                view.id,
+                view.kind.types(),
+            ))?
+            .total)
+    }
+
     /// The films of a collection, by release.
     pub fn collection(&self, id: &str) -> Result<Items, Error> {
         self.items(&format!(
