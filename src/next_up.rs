@@ -5,11 +5,13 @@
 //!
 //! Home shows the row while Jellyfin isn't running, so it is refreshed
 //! when the app starts signed in, after signing in and after playback;
-//! signing out takes it off Home.
+//! signing out takes it off Home. Its stills are in LocalStorage, not the
+//! cache: Home must keep showing them while the app isn't running
+//! (docs/apps/storage.md in TV OS).
 
 use crate::api::{Api, Item};
-use std::path::{Path, PathBuf};
-use tvos_app::{Channel, ChannelKind, ContentItem};
+use std::path::PathBuf;
+use tvos_app::{Channel, ChannelKind, ContentItem, LocalStorage};
 use tvos_http::Error;
 
 /// The channel's id, unique within the app.
@@ -31,28 +33,27 @@ pub fn item_of(uri: &str) -> Option<&str> {
     uri.strip_prefix(ITEM_URI).map(|id| id.trim_end_matches('/')).filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
-/// Where the cards' stills are kept: Home reads them while Jellyfin isn't
-/// running.
-pub fn dir(data: &Path) -> PathBuf {
-    data.join("next-up")
-}
+/// Where the cards' stills were kept before LocalStorage, in the data
+/// folder: removed at start (the row is fetched again then).
+pub const OLD_DIR: &str = "next-up";
+/// The prefix of the stills' keys in LocalStorage.
+const PREFIX: &str = "next-up/";
 
-/// Fetch Next up and the stills of its episodes into `dir` (on a worker
+/// Fetch Next up and the stills of its episodes into `store` (on a worker
 /// thread). Stills of episodes no longer listed are deleted.
-pub fn fetch(api: &Api, dir: &Path) -> Result<Vec<(Item, Option<PathBuf>)>, Error> {
+pub fn fetch(api: &Api, store: &LocalStorage) -> Result<Vec<(Item, Option<PathBuf>)>, Error> {
     let items = api.next_up(SHOWN)?.items;
-    let _ = std::fs::create_dir_all(dir);
     let mut out = Vec::new();
     for item in items {
-        let path = dir.join(format!("{}.jpg", item.id));
-        let still = if path.exists() {
+        let key = format!("{PREFIX}{}", item.id);
+        let still = if let Ok(Some(path)) = store.path(&key) {
             Some(path)
         } else if item.has_poster() {
             match api.poster(&item.id, STILL.0, STILL.1) {
-                Ok(bytes) => match std::fs::write(&path, bytes) {
-                    Ok(()) => Some(path),
+                Ok(bytes) => match store.set(&key, bytes) {
+                    Ok(()) => store.path(&key).ok().flatten(),
                     Err(e) => {
-                        log::warn!("jellyfin: {}: {e}", path.display());
+                        log::warn!("jellyfin: a Next up still: {e}");
                         None
                     }
                 },
@@ -67,24 +68,23 @@ pub fn fetch(api: &Api, dir: &Path) -> Result<Vec<(Item, Option<PathBuf>)>, Erro
         };
         out.push((item, still));
     }
-    forget_others(dir, &out);
+    forget_others(store, |id| out.iter().any(|(i, _)| i.id == id));
     Ok(out)
 }
 
-/// Delete the stills of episodes that aren't in `kept`.
-fn forget_others(dir: &Path, kept: &[(Item, Option<PathBuf>)]) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.filter_map(|e| e.ok()) {
-        let p = e.path();
-        if !kept.iter().any(|(_, s)| s.as_deref() == Some(p.as_path())) {
-            let _ = std::fs::remove_file(p);
+/// Delete the stills of episodes for which `keep` is false.
+fn forget_others(store: &LocalStorage, keep: impl Fn(&str) -> bool) {
+    let Ok(keys) = store.keys() else { return };
+    for key in keys {
+        if key.strip_prefix(PREFIX).is_some_and(|id| !keep(id)) {
+            let _ = store.remove(&key);
         }
     }
 }
 
 /// Everything about the row goes: signed out, or server forgotten.
-pub fn forget(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
+pub fn forget(store: &LocalStorage) {
+    forget_others(store, |_| false);
 }
 
 /// "S2 · E4 · The Episode" under the show's name.
@@ -144,6 +144,20 @@ mod tests {
         assert_eq!(card.progress, Some(0.25), "left a quarter of the way in");
         assert_eq!(card.image.as_deref(), Some("/data/app-data/dev.dimmarr.jellyfin/next-up/x.jpg"));
         assert_eq!(item_of(&card.uri), Some(id));
+    }
+
+    #[test]
+    fn stills_of_episodes_no_longer_listed_go() {
+        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-next-up-{}", std::process::id()));
+        let store = LocalStorage::new(&dir);
+        for key in ["next-up/a", "next-up/b", "session"] {
+            store.set(key, "x").unwrap();
+        }
+        forget_others(&store, |id| id == "a");
+        assert_eq!(store.keys().unwrap(), ["next-up/a", "session"]);
+        forget(&store);
+        assert_eq!(store.keys().unwrap(), ["session"], "the rest of the app's storage is kept");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
