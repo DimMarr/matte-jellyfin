@@ -118,6 +118,8 @@ pub struct Item {
     pub season_id: String,
     #[serde(deserialize_with = "or_default")]
     image_tags: ImageTags,
+    /// An episode's show's poster, if it has one.
+    series_primary_image_tag: Option<String>,
     #[serde(deserialize_with = "or_default")]
     user_data: UserData,
 }
@@ -247,6 +249,18 @@ impl Item {
         self.image_tags.primary.is_some()
     }
 
+    /// What stands for it as a poster: an episode's is its show's (its own
+    /// picture is a 16:9 still).
+    pub fn poster_item(&self) -> Item {
+        if self.kind != Kind::Episode || self.series_id.is_empty() {
+            return self.clone();
+        }
+        let mut show = self.clone();
+        show.id = self.series_id.clone();
+        show.image_tags.primary = self.series_primary_image_tag.clone();
+        show
+    }
+
     pub fn played(&self) -> bool {
         self.user_data.played
     }
@@ -288,9 +302,18 @@ pub struct View {
     pub kind: ViewKind,
 }
 
+impl View {
+    /// Home: the first section, not one of the server's libraries.
+    pub fn home() -> Self {
+        View { id: "home".into(), name: "Home".into(), kind: ViewKind::Home }
+    }
+}
+
 /// What a library holds, as far as the app goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewKind {
+    /// Not a library: Home, before them.
+    Home,
     Films,
     Shows,
     Collections,
@@ -314,6 +337,7 @@ impl ViewKind {
     /// The items of such a library that are listed in its grid.
     fn types(self) -> &'static str {
         match self {
+            Self::Home => "Movie,Series",
             Self::Films => "Movie",
             Self::Shows => "Series",
             Self::Collections => "BoxSet",
@@ -665,6 +689,25 @@ impl Api {
             .total)
     }
 
+    /// Films and episodes left in the middle, last watched first.
+    pub fn resume(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/UserItems/Resume?userId={}&mediaTypes=Video&limit={limit}&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
+    /// What was added to `view` last, newest first; a show's new episodes
+    /// as the show.
+    pub fn latest(&self, view: &View, limit: usize) -> Result<Vec<Item>, Error> {
+        let items: Vec<Item> = self.get(&format!(
+            "/Items/Latest?userId={}&parentId={}&limit={limit}&groupItems=true&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id(),
+            view.id
+        ))?;
+        Ok(items.into_iter().filter(|i| is_id(&i.id)).collect())
+    }
+
     /// The films of a collection, by release.
     pub fn collection(&self, id: &str) -> Result<Items, Error> {
         self.items(&format!(
@@ -687,6 +730,15 @@ impl Api {
     /// the one left in the middle, else the one after the last watched.
     pub fn next_up(&self, limit: usize) -> Result<Items, Error> {
         self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1", self.user_id()))
+    }
+
+    /// Next up for Home's row: without episodes left in the middle, which
+    /// Continue watching has.
+    pub fn next_up_unstarted(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Shows/NextUp?userId={}&limit={limit}&enableResumable=false&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))
     }
 
     /// Where to pick a show up: the episode left in the middle, else the
