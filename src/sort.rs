@@ -35,15 +35,15 @@ impl By {
         matches!(self, By::DateAdded | By::Released | By::Rating)
     }
 
-    /// Jellyfin's `sortBy`, ties broken by name.
-    fn param(self) -> &'static str {
+    /// Jellyfin's `sortBy` fields; ties are then broken by name.
+    fn fields(self) -> &'static [&'static str] {
         match self {
-            By::Name => "SortName",
-            By::DateAdded => "DateCreated,SortName",
-            By::Released => "PremiereDate,ProductionYear,SortName",
-            By::Rating => "CommunityRating,SortName",
-            By::Runtime => "Runtime,SortName",
-            By::Random => "Random",
+            By::Name => &["SortName"],
+            By::DateAdded => &["DateCreated"],
+            By::Released => &["PremiereDate", "ProductionYear"],
+            By::Rating => &["CommunityRating"],
+            By::Runtime => &["Runtime"],
+            By::Random => &["Random"],
         }
     }
 }
@@ -85,10 +85,17 @@ impl Sort {
         }
     }
 
-    /// The query's `sortBy` and `sortOrder`.
+    /// The query's `sortBy` and `sortOrder`, one order per field: ties
+    /// go A to Z whichever way the rest goes.
     pub fn query(self) -> String {
         let order = if self.descending { "Descending" } else { "Ascending" };
-        format!("sortBy={}&sortOrder={order}", self.by.param())
+        let mut by: Vec<&str> = self.by.fields().to_vec();
+        let mut orders = vec![order; by.len()];
+        if !matches!(self.by, By::Name | By::Random) {
+            by.push("SortName");
+            orders.push("Ascending");
+        }
+        format!("sortBy={}&sortOrder={}", by.join(","), orders.join(","))
     }
 }
 
@@ -118,7 +125,8 @@ mod tests {
         assert_eq!(s.order(), "Z to A");
         let s = s.chosen(By::DateAdded);
         assert_eq!(s.order(), "Newest first", "a new sort starts in its own order");
-        assert_eq!(s.query(), "sortBy=DateCreated,SortName&sortOrder=Descending");
+        assert_eq!(s.query(), "sortBy=DateCreated,SortName&sortOrder=Descending,Ascending", "ties A to Z");
+        assert_eq!(Sort::default().query(), "sortBy=SortName&sortOrder=Ascending");
         assert_eq!(s.chosen(By::DateAdded).order(), "Oldest first");
         let r = Sort::new(By::Random);
         assert_eq!(r.chosen(By::Random), r, "random shuffles again, it has no other way round");

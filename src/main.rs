@@ -353,6 +353,8 @@ struct Jellyfin {
     libraries: Vec<Library>,
     /// What is searched; empty before the first search.
     query: String,
+    /// Counts the sorts chosen: answers for an older one are dropped.
+    sortings: u64,
     /// How each library is sorted, by its id.
     sorts: HashMap<String, sort::Sort>,
     /// Counts the searches: answers to an older one are dropped.
@@ -451,6 +453,7 @@ fn main() {
         users: Vec::new(),
         users_failed: false,
         views: Vec::new(),
+        sortings: 0,
         sorts: sort::load(&app.data_dir().join("sort.json")),
         told_no_library: false,
         libraries: no_libraries(),
@@ -941,6 +944,7 @@ impl Jellyfin {
         let Some(id) = self.views.get(self.nav.section).map(|v| v.id.clone()) else { return };
         let s = self.sort().chosen(by);
         self.sorts.insert(id, s);
+        self.sortings += 1;
         sort::save(&self.app.data_dir().join("sort.json"), &self.sorts);
         if let Some(l) = self.libraries.get_mut(self.nav.section) {
             *l = Library::default();
@@ -1012,7 +1016,7 @@ impl Jellyfin {
         }
         l.loading = true;
         let id = view.as_ref().map(|v| v.id.clone());
-        let sort = self.sort();
+        let (sort, sortings) = (self.sort(), self.sortings);
         self.ask(
             move |api| match (query, view) {
                 (Some(q), _) => api.search(&q, start),
@@ -1029,8 +1033,10 @@ impl Jellyfin {
                     }
                     j.nav.search()
                 } else {
-                    let sorted = |v: &View| j.sorts.get(&v.id).copied().unwrap_or_default() == sort;
-                    match j.views.iter().position(|v| Some(&v.id) == id.as_ref() && sorted(v)) {
+                    if j.sortings != sortings {
+                        return;
+                    }
+                    match j.views.iter().position(|v| Some(&v.id) == id.as_ref()) {
                         Some(i) => i,
                         None => return,
                     }
@@ -1044,8 +1050,15 @@ impl Jellyfin {
                             log::info!("jellyfin: search: {} found", items.len());
                         }
                         l.next = Some(start + received);
-                        // An empty page ends the list whatever the total says.
-                        l.total = if received == 0 { start } else { total };
+                        // An empty page ends the list whatever the total says;
+                        // shuffled, one page: the next would be shuffled anew.
+                        l.total = if received == 0 {
+                            start
+                        } else if sort.by == sort::By::Random && !searching {
+                            start + received
+                        } else {
+                            total
+                        };
                         // Shuffled pages may list a title twice.
                         let have: std::collections::HashSet<String> = l.items.iter().map(|i| i.id.clone()).collect();
                         l.items.extend(items.into_iter().filter(|i| !have.contains(&i.id)));
@@ -1484,13 +1497,14 @@ impl Jellyfin {
                     .iter()
                     .map(|&by| {
                         let mut r = row(by.label(), "", if by == now.by { "check" } else { "" }, Open::Sort(by));
+                        r.value = if by == now.by { now.order() } else { sort::Sort::new(by).order() }.into();
                         if by == now.by {
-                            r.value = now.order().into();
-                            if by != sort::By::Random {
-                                r.description = format!("OK again: {}", now.chosen(by).order());
-                            } else {
-                                r.description = "OK again: shuffled again".into();
-                            }
+                            r.description = match by {
+                                sort::By::Random => "Press OK to shuffle again".into(),
+                                _ => format!("Press OK for {}", now.chosen(by).order()),
+                            };
+                        } else if by == sort::By::Random {
+                            r.description = format!("{} titles picked at random", api::PAGE);
                         }
                         r
                     })
@@ -1663,7 +1677,12 @@ impl Jellyfin {
                 self.load_section();
             }
             Effect::Search => self.type_text(Typing::Search, self.query.clone(), ""),
-            Effect::Sort if self.views.get(self.nav.section).is_some() => self.open_over(Over::Sort),
+            Effect::Sort if self.views.get(self.nav.section).is_some() => {
+                // On the sort in use: OK turns it around.
+                let at = sort::By::ALL.iter().position(|b| *b == self.sort().by).unwrap_or(0);
+                self.open_over(Over::Sort);
+                self.nav.row = at;
+            }
             Effect::Sort => {}
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent => {
@@ -2290,7 +2309,7 @@ impl Jellyfin {
             Place::Over if matches!(self.over.last(), Some(Over::Sort)) => {
                 let name = self.views.get(self.nav.section).map(|v| v.name.as_str()).unwrap_or_default();
                 title = format!("Sort {name}");
-                info = "OK on the sort in use turns it around. This box keeps it for this library.".into();
+                info = "Kept for this library.".into();
             }
             Place::Over if self.code().is_some() => {
                 title = "Enter this code on your phone".into();
