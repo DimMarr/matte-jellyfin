@@ -113,6 +113,6 @@ fn a_library_is_sorted_from_its_bar_and_the_sort_is_kept() {
     // Up from the first row: the sort bar; OK lists the sorts, Date added.
     let (_, _) = render("sort", "library-demo right up ok down ok");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-sort");
-    let kept = std::fs::read_to_string(dir.join("sort.json")).expect("sort.json");
+    let kept = std::fs::read_to_string(dir.join("local-storage/sort")).expect("the sorts in LocalStorage");
     assert!(kept.contains(r#""v1":{"by":"DateAdded","descending":true}"#), "{kept}");
 }

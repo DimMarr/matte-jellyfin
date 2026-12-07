@@ -458,7 +458,7 @@ fn main() {
         users_failed: false,
         views: Vec::new(),
         sortings: 0,
-        sorts: sort::load(&app.data_dir().join("sort.json")),
+        sorts: sort::load(app.data_dir(), app.local_storage()),
         told_no_library: false,
         libraries: no_libraries(),
         query: String::new(),
@@ -945,7 +945,7 @@ impl Jellyfin {
         let s = self.sort().chosen(by);
         self.sorts.insert(id, s);
         self.sortings += 1;
-        sort::save(&self.app.data_dir().join("sort.json"), &self.sorts);
+        sort::save(self.app.local_storage(), &self.sorts);
         if let Some(l) = self.libraries.get_mut(self.nav.section) {
             *l = Library::default();
         }
