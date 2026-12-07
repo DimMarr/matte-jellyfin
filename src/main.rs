@@ -48,6 +48,9 @@ const SETUP_ROW: f32 = 120.0;
 const POSTER: (u32, u32) = (320, 480);
 /// About 460 kB each.
 const POSTERS_KEPT: usize = 80;
+/// The most titles a jump to a letter loads at once.
+const JUMP_MAX: usize = 1000;
+use api::PAGE;
 /// Posters asked for and not loaded yet, newest first; more are forgotten
 /// (asked again if they come back on screen).
 const POSTERS_QUEUED: usize = 40;
@@ -798,6 +801,10 @@ impl Jellyfin {
                 Step::Do(e) => self.effect(e),
             }
         }
+        // A jump lasts while the viewer waits on the rail.
+        if !self.nav.on_rail || self.place() != Place::Library {
+            self.libraries.iter_mut().for_each(|l| l.want = None);
+        }
         self.reconcile();
     }
 
@@ -950,7 +957,7 @@ impl Jellyfin {
         if self.place() != Place::Library || self.sort().by != sort::By::Name || l.items.is_empty() {
             return None;
         }
-        Some(l.items.get(self.nav.item).map(|i| sort::letter(&i.name)).unwrap_or(0))
+        Some(l.items.get(self.nav.item).map(|i| sort::item_letter(&i.sort_name, &i.name)).unwrap_or(0))
     }
 
     /// OK on letter `i` of the rail: its first title, once loaded that far.
@@ -963,7 +970,8 @@ impl Jellyfin {
             move |j, r| match r {
                 Ok(at) => {
                     let Some(s) = j.views.iter().position(|v| v.id == id) else { return };
-                    if s != j.nav.section || !j.nav.on_rail || j.sortings != sortings {
+                    // Still on that letter, there: else it was given up.
+                    if s != j.nav.section || !j.nav.on_rail || j.nav.letter != i || j.sortings != sortings {
                         return;
                     }
                     let Some(l) = j.libraries.get_mut(s) else { return };
@@ -1072,12 +1080,14 @@ impl Jellyfin {
             return;
         }
         l.loading = true;
+        // On the way to a letter: all the way in one go.
+        let limit = l.want.map_or(PAGE, |w| (w + 4 * COLUMNS).saturating_sub(start).clamp(PAGE, JUMP_MAX));
         let id = view.as_ref().map(|v| v.id.clone());
         let (sort, sortings) = (self.sort(), self.sortings);
         self.ask(
             move |api| match (query, view) {
                 (Some(q), _) => api.search(&q, start),
-                (None, Some(v)) => api.library(&v, start, sort),
+                (None, Some(v)) => api.library(&v, start, limit, sort),
                 (None, None) => Ok(Items::default()),
             },
             move |j, r| {
@@ -1125,7 +1135,7 @@ impl Jellyfin {
                             (j.nav.on_bar, j.nav.item) = (false, 0);
                         }
                         // On the way to a letter of the rail: further.
-                        if l.want.is_some() && section == j.nav.section {
+                        if l.want.is_some() && section == j.nav.section && j.nav.on_rail && j.place() == Place::Library {
                             j.landed();
                             j.load_section();
                             j.sync();
@@ -1134,6 +1144,7 @@ impl Jellyfin {
                     Err(e) => {
                         let why = explain(&e);
                         l.error = Some(why.clone());
+                        l.want = None;
                         // The list itself has no room to say so.
                         if !l.items.is_empty() {
                             j.app.notify(why, Tone::Info);
@@ -2365,7 +2376,7 @@ impl Jellyfin {
         ui.set_in_content(self.nav.in_content);
         ui.set_on_bar(self.nav.on_bar);
         let rail = self.rail();
-        ui.set_rail(rail.is_some() && self.nav.in_content);
+        ui.set_rail(rail.is_some());
         ui.set_on_rail(self.nav.on_rail);
         ui.set_letter(if self.nav.on_rail { self.nav.letter } else { rail.unwrap_or(0) } as i32);
         ui.set_jumping(self.libraries.get(self.nav.section).is_some_and(|l| l.want.is_some()));
