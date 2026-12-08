@@ -9,7 +9,7 @@ use crate::api::{Account, Server, Session};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use tvos_app::LocalStorage;
+use tvos_storage::LocalStorage;
 
 /// The session's key in its store.
 const KEY: &str = "session";

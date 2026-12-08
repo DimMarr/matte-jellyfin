@@ -1,20 +1,27 @@
 //! Jellyfin: the films and shows of a Jellyfin server, played with the
-//! system player. An installed TV OS app (TV OS decisions 0022 and 0024).
+//! system player. A sandboxed TV OS app (TV OS decisions 0024 and 0035 to
+//! 0040): it reaches the system only through `system`.
 //!
 //! `nav` moves the focus, `api` talks to the server and `session` keeps it
 //! and the access token in the app's data folder. Every request runs on a
 //! worker thread; answers to a question that is no longer asked (another
 //! user, another page) are dropped. While a title from the server plays,
-//! the shell says where it is (`PlaybackProgress`, `PlaybackEnded`) and the
-//! app tells the server, in order, from a thread of its own.
+//! the player says where it is (`Event::Playback`) and the app tells the
+//! server, in order, from a thread of its own.
 
 mod api;
 mod demo;
 mod nav;
 mod next_up;
+// TV OS's own (examples/hello-sandboxed), copied unchanged: kept in its
+// own format, and its `app()` isn't used here.
+#[allow(dead_code, clippy::type_complexity)]
+#[rustfmt::skip]
+mod platform;
 mod playing;
 mod session;
 mod sort;
+mod system;
 mod views_cache;
 
 slint::include_modules!();
@@ -30,7 +37,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tvos_app::{Action, App, Event, PlayRequest, PlaybackProgress, PlaybackResult, TextLayout, TextRequest, Tone};
+use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
 use tvos_http::{Client, Error};
 
 /// Geometry of ui/screen.slint: list rows and poster rows, and how much
@@ -387,7 +394,7 @@ struct Jellyfin {
     nav: Nav,
     session: Session,
     /// Where the session is kept, only the app can read it.
-    private: tvos_app::LocalStorage,
+    private: tvos_storage::LocalStorage,
     http: Client,
     /// Bumped when the server, the user or what is open changes: answers
     /// to older requests are dropped.
@@ -435,8 +442,8 @@ struct Jellyfin {
     over: Vec<Over>,
     /// Counts the addresses tried: the answer of an older one is dropped.
     attempt: u64,
-    /// The text field open, and its request's id.
-    typing: Option<(u32, Typing)>,
+    /// What the system keyboard open was asked for.
+    typing: Option<Typing>,
     /// On screen: not under the player or the system keyboard.
     visible: bool,
     playing: Option<Playing>,
@@ -488,7 +495,7 @@ fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<
 }
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match system::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -496,7 +503,8 @@ fn main() {
         }
     };
     let ui = JellyfinWindow::new().expect("window");
-    ui.set_reduce_motion(app.preferences().reduce_motion);
+    // The sandbox doesn't say the viewer's Reduce motion yet: animated.
+    ui.set_reduce_motion(false);
     let scale = ui.window().scale_factor();
     ui.set_logo(logo(on_screen(LOGO, scale)));
     ui.set_logo_small(logo(on_screen(LOGO_SMALL, scale)));
@@ -562,7 +570,7 @@ fn main() {
     JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
     with(|j| j.show_sections());
     app.on_event(|e| with(|j| j.event(e)));
-    if tvos_app::headless() {
+    if system::headless() {
         // A made-up server for screenshots: never a real one.
         app.on_script_step(|step| {
             let mut known = false;
@@ -841,26 +849,17 @@ impl Jellyfin {
                     self.play_id(id.to_string());
                 }
             }
-            Event::Action { action, repeat } => {
-                self.held = repeat;
-                self.action(action);
-                self.held = false;
-            }
-            Event::Preferences(p) => {
-                if let Some(ui) = self.ui.upgrade() {
-                    ui.set_reduce_motion(p.reduce_motion);
+            // The sandbox doesn't say whether a key is held: one step each.
+            Event::Action(action) => self.action(action),
+            Event::Text(text) => {
+                if let (Some(what), Some(text)) = (self.typing.take(), text) {
+                    self.typed(what, text);
                 }
             }
-            Event::TextEntered { id, text } => match self.typing.take() {
-                Some((asked, what)) if asked == id => {
-                    if let Some(text) = text {
-                        self.typed(what, text);
-                    }
-                }
-                other => self.typing = other,
+            Event::Playback(p) => match p.kind {
+                player::EventKind::Progress => self.progress(p),
+                player::EventKind::Ended => self.ended(p),
             },
-            Event::PlaybackProgress(p) => self.progress(p),
-            Event::PlaybackEnded(r) => self.ended(r),
             Event::Stop => self.stopping(),
             Event::Visible(v) => {
                 self.visible = v;
@@ -869,7 +868,6 @@ impl Jellyfin {
                     self.cancel_next();
                 }
             }
-            Event::System(_) => {}
         }
     }
 
@@ -899,7 +897,7 @@ impl Jellyfin {
         then: impl FnOnce(&mut Jellyfin, Result<T, Error>) + Send + 'static,
     ) {
         let Some(api) = self.api() else { return };
-        if tvos_app::headless() {
+        if system::headless() {
             // Screenshots and tests never reach a server: the script's
             // made-up data stands in (`demo`).
             log::info!("jellyfin: headless, no request to {}", api.url);
@@ -1353,7 +1351,7 @@ impl Jellyfin {
         self.busy = true;
         self.error = None;
         self.attempt += 1;
-        if tvos_app::headless() {
+        if system::headless() {
             log::info!("jellyfin: headless, no server tried");
             return;
         }
@@ -1578,7 +1576,7 @@ impl Jellyfin {
         self.error = None;
         let user = name.clone();
         let Some(api) = self.api() else { return };
-        if tvos_app::headless() {
+        if system::headless() {
             log::info!("jellyfin: headless, no request to {}", api.url);
             return;
         }
@@ -1645,7 +1643,7 @@ impl Jellyfin {
         if self.session.user.is_none() {
             return;
         }
-        if let Some(api) = self.api().filter(|_| !tvos_app::headless()) {
+        if let Some(api) = self.api().filter(|_| !system::headless()) {
             std::thread::spawn(move || {
                 if let Err(e) = api.sign_out() {
                     log::warn!("jellyfin: sign out: {e}");
@@ -1655,53 +1653,53 @@ impl Jellyfin {
     }
 
     /// Ask for text with the system keyboard, `initial` in the field to
-    /// correct; `why`, if not empty, says what went wrong with the last.
+    /// correct; `why`, if not empty, says what went wrong with the last (in
+    /// place of the subtitle: the sandbox's keyboard has no hint).
     fn type_text(&mut self, what: Typing, initial: String, why: &str) {
+        let max_length = MAX_TYPED as i64;
         let mut request = match &what {
-            Typing::Server => TextRequest {
+            Typing::Server => RequestText {
                 title: "Server address".into(),
-                subtitle: "of your Jellyfin server".into(),
-                min_len: 1,
-                max_len: MAX_TYPED,
-                done_label: "Connect".into(),
-                empty_hint: "Like 192.168.1.20:8096 or jellyfin.example.com".into(),
-                layout: TextLayout::Address,
+                subtitle: Some("of your Jellyfin server".into()),
+                min_length: Some(1),
+                max_length,
+                done_label: Some("Connect".into()),
+                layout: Some(TextLayout::Address),
                 ..Default::default()
             },
-            Typing::User => TextRequest {
+            Typing::User => RequestText {
                 title: "User name".into(),
-                subtitle: "on your Jellyfin server".into(),
-                min_len: 1,
-                max_len: MAX_TYPED,
-                done_label: "Next".into(),
+                subtitle: Some("on your Jellyfin server".into()),
+                min_length: Some(1),
+                max_length,
+                done_label: Some("Next".into()),
                 ..Default::default()
             },
-            Typing::Password { user } => TextRequest {
+            Typing::Password { user } => RequestText {
                 title: "Password".into(),
-                subtitle: format!("for {user}"),
+                subtitle: Some(format!("for {user}")),
                 secret: true,
                 // A Jellyfin user may have no password.
-                min_len: 0,
-                max_len: MAX_TYPED,
-                done_label: "Sign in".into(),
-                empty_hint: "Leave empty if there is none".into(),
+                min_length: Some(0),
+                max_length,
+                done_label: Some("Sign in".into()),
                 ..Default::default()
             },
-            Typing::Search => TextRequest {
+            Typing::Search => RequestText {
                 title: "Search".into(),
-                subtitle: "in films and shows".into(),
-                min_len: 1,
-                max_len: MAX_TYPED,
-                done_label: "Search".into(),
+                subtitle: Some("in films and shows".into()),
+                min_length: Some(1),
+                max_length,
+                done_label: Some("Search".into()),
                 ..Default::default()
             },
         };
-        request.initial = initial;
+        request.initial = (!initial.is_empty()).then_some(initial);
         if !why.is_empty() {
-            request.empty_hint = why.into();
+            request.subtitle = Some(why.into());
         }
-        let id = self.app.text_input(request);
-        self.typing = Some((id, what));
+        self.app.text_input(request);
+        self.typing = Some(what);
     }
 
     /// The keyboard's text for the address, the user name or the password.
@@ -2184,7 +2182,7 @@ impl Jellyfin {
         if self.api().is_none() || self.starting {
             return;
         }
-        if tvos_app::headless() {
+        if system::headless() {
             return self.start_playing(item, at_ms, None);
         }
         self.starting = true;
@@ -2206,28 +2204,23 @@ impl Jellyfin {
         let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let url = api.stream_url(&item.id);
-        let (about, chapters, streams, segments) = match fetched {
-            Some(f) => (
-                Some(playing::about(&item, &f.details, f.poster.as_deref())),
-                playing::chapters(&f.details),
-                f.details.media_streams,
-                playing::segments(&f.segments),
-            ),
-            None => (None, vec![], vec![], vec![]),
+        let (about, chapters, streams) = match fetched {
+            Some(f) => (Some(playing::about(&item, &f.details, f.poster.as_deref())), playing::chapters(&f.details), f.details.media_streams),
+            None => (None, vec![], vec![]),
         };
-        let subtitles = playing::subtitles(&api, &item, &streams);
-        // The token goes in the headers: the URL is logged and shown.
-        self.app.play(PlayRequest {
+        // The token goes in the headers: the URL is logged and shown. The
+        // sandbox's player takes no subtitle files and no segments to skip
+        // yet.
+        let headers = api.headers().into_iter().map(|(name, value)| player::Header { name, value }).collect();
+        self.app.play(player::Play {
             url: url.clone(),
             title,
-            subtitle,
-            start_ms: at_ms,
-            headers: api.headers(),
+            subtitle: Some(subtitle),
+            start_ms: Some(at_ms as i64),
+            headers: Some(headers),
             about,
-            chapters,
-            subtitles,
-            segments,
-            ..Default::default()
+            chapters: (!chapters.is_empty()).then_some(chapters),
+            trickplay: None,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });
@@ -2253,16 +2246,18 @@ impl Jellyfin {
 
     /// The shell's news of the title playing: opened (the first), then
     /// played, paused, and every few seconds in between.
-    fn progress(&mut self, p: PlaybackProgress) {
+    fn progress(&mut self, p: player::Event) {
         let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
         let what = if playing.started { Report::Progress } else { Report::Started };
+        let position_ms = p.position_ms.max(0) as u64;
         playing.started = true;
-        playing.last_ms = p.position_ms;
-        self.tell(what, p.position_ms, p.paused);
+        playing.last_ms = position_ms;
+        self.tell(what, position_ms, p.paused.unwrap_or(false));
     }
 
     /// Playback is over, however it ended.
-    fn ended(&mut self, r: PlaybackResult) {
+    fn ended(&mut self, r: player::Event) {
+        let finished = r.finished.unwrap_or(false);
         if self.playing.as_ref().is_some_and(|p| p.url == r.url) {
             match &r.error {
                 // Where it failed isn't where the viewer is: the server
@@ -2279,11 +2274,11 @@ impl Jellyfin {
                         self.app.flash(why, Tone::Warning);
                     }
                 }
-                None => self.tell(Report::Stopped, r.position_ms, true),
+                None => self.tell(Report::Stopped, r.position_ms.max(0) as u64, true),
             }
             let ended = self.playing.take().map(|p| p.item);
             // An episode seen to the end: the next one comes.
-            if let Some(e) = ended.filter(|e| r.finished && r.error.is_none() && e.kind == Kind::Episode) {
+            if let Some(e) = ended.filter(|e| finished && r.error.is_none() && e.kind == Kind::Episode) {
                 self.find_next(e);
             }
             // Next up changes with what was watched, once the server has
@@ -2433,7 +2428,7 @@ impl Jellyfin {
             move |api| next_up::fetch(&api, &store),
             |j, r| match r {
                 Ok(items) if items.is_empty() => j.app.unpublish(next_up::CHANNEL),
-                Ok(items) => j.app.publish(next_up::channel(&items)),
+                Ok(items) => j.app.publish(next_up::row(&items)),
                 // Home keeps the row it had.
                 Err(e) => log::warn!("jellyfin: Next up: {}", explain(&e)),
             },
@@ -2523,7 +2518,7 @@ impl Jellyfin {
             }
             return p;
         }
-        if tvos_app::headless() {
+        if system::headless() {
             return None;
         }
         let api = self.api()?;

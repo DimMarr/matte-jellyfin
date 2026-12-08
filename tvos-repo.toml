@@ -1,20 +1,33 @@
 # This repository as a TV OS app repository (TV OS's
 # docs/apps/repository.md): in the App Store, Repositories > Add, type
 # DimMarr/tvos-jellyfin. TV OS's own repository lists Jellyfin too.
+#
+# Format 2 (TV OS decisions 0035 and 0036): Jellyfin is a sandboxed app,
+# an OCI artifact on ghcr.io (the App Store installs its `latest` tag),
+# signed with cosign; the box checks every install and every launch with
+# the keys below. Systems older than format 2 refuse this file.
 
-format = 1
+format = 2
 name = "Jellyfin for TV OS"
 description = "The Jellyfin app, from its own repository."
 homepage = "https://github.com/DimMarr/tvos-jellyfin"
 
 [[apps]]
 id = "dev.dimmarr.jellyfin"
-source = "github:DimMarr/tvos-jellyfin"
+oci = "ghcr.io/dimmarr/tvos-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"
 description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
 color = "#6B4FC8"
 mono = "Je"
-icon = "jellyfin-tile.png"
-screenshots = ["docs/screenshots/films.png", "docs/screenshots/film.png"]
+icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
 categories = ["video"]
+# The key the release workflow signs with (cosign.pub; its private half is
+# the COSIGN_PRIVATE_KEY secret). To rotate: add the new key next to this
+# one, then mark this one `revoked = true`.
+keys = [{ id = "2026-12", pem = """
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExWgV50u/MeZlQbtULAUqRzUtCcuT
+TXtIx0rJiYfQvIvKpNrubBpAe97uEcEBHhA8tNIUWWms0vGdJmCa67/vsA==
+-----END PUBLIC KEY-----
+""" }]

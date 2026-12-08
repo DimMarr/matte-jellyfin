@@ -12,25 +12,29 @@ categories = ["multimedia::video"]
 publish = false
 
 [dependencies]
-# The TV OS app SDK, at the commit of TV OS this release is built against
-# (docs/apps/building.md). Bump the three together.
-tvos-app = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
-tvos-http = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
-# The UI's generated code uses slint directly: the same version as the SDK.
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+# TV OS's crates, at the commit of TV OS this release is built against:
+# the sandboxed app system (decisions 0035 to 0040), on upstream's
+# main. Bump the four together.
+tvos-sdk = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
+tvos-http = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
+tvos-storage = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
+# The UI draws with Slint's software renderer into the shell's buffers
+# (src/platform.rs): the same version as TV OS.
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
 # Not used directly: loads fontconfig at run time in Slint's font stack
-# instead of linking it. TV OS ships no fontconfig (the UI's fonts are
-# compiled in), so a link-time dependency would keep the app from starting.
+# instead of linking it. The container has no fontconfig (the UI's fonts
+# are compiled in), so a link-time dependency would keep the app from
+# starting.
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 # Posters are fetched and decoded by the app, as the shell does Home's
-# pictures.
+# pictures; headless runs write their screenshots with it too.
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 
 [build-dependencies]
-tvos-app-build = { git = "https://github.com/DimMarr/tvos", rev = "92bccfc77426de7a109725017527b00768e356eb" }
+tvos-app-build = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
 
 [dev-dependencies]
 png = "0.18"

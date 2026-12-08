@@ -2,10 +2,14 @@
 //! is: its About (story, year, genres, who made it, poster) and its
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
+//!
+//! The sandbox's player (`org.tvos.player.v1`) takes no subtitle files and
+//! no segments to skip yet: the server's aren't fetched.
 
-use crate::api::{Api, Details, Item, Kind, MediaStream, Segment};
+use crate::api::{Api, Details, Item, Kind, MediaStream};
+use crate::system::player::{About, Chapter, Credit};
 use std::path::{Path, PathBuf};
-use tvos_app::{CacheStorage, Chapter, PlayAbout, PlaySegment, PlaySubtitle, SegmentKind};
+use tvos_storage::CacheStorage;
 
 /// The poster the player shows, 2:3, at twice its size on the stage.
 const POSTER: (u32, u32) = (416, 624);
@@ -24,27 +28,16 @@ fn key(id: &str) -> String {
 /// What is fetched before playing.
 pub struct Fetched {
     pub details: Details,
+    /// In the cache (`/cache`): the shell copies it when `Play` names it.
     pub poster: Option<PathBuf>,
-    pub segments: Vec<Segment>,
 }
 
-/// The item's details, its segments and its poster (on a worker thread).
-/// The poster and the segments are best effort: without them, About shows
-/// the rest, and there is nothing to skip.
+/// The item's details and its poster (on a worker thread). The poster is
+/// best effort: without it, About shows the rest.
 pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, tvos_http::Error> {
-    // The segments meanwhile: a slow answer adds no wait to the rest.
-    std::thread::scope(|s| {
-        let segments = s.spawn(|| {
-            api.segments(&item.id).unwrap_or_else(|e| {
-                log::info!("jellyfin: no segments: {e}");
-                Vec::new()
-            })
-        });
-        let details = api.details(&item.id)?;
-        let poster = poster(api, item, cache);
-        let segments = segments.join().unwrap_or_default();
-        Ok(Fetched { details, poster, segments })
-    })
+    let details = api.details(&item.id)?;
+    let poster = poster(api, item, cache);
+    Ok(Fetched { details, poster })
 }
 
 /// The poster, kept in the app's cache: the system may take it away, and it
@@ -67,87 +60,37 @@ fn poster(api: &Api, item: &Item, cache: &CacheStorage) -> Option<PathBuf> {
     }
 }
 
-/// The subtitle files next to the video: the stream carries only those in
-/// it. Text ones only; the server gives them in their own format when the
-/// player reads it, else as SRT.
-pub fn subtitles(api: &Api, item: &Item, streams: &[MediaStream]) -> Vec<PlaySubtitle> {
-    streams
-        .iter()
-        .filter(|s| s.kind == "Subtitle" && s.is_external && s.is_text_subtitle_stream)
-        .map(|s| {
-            let (ext, format) = match s.codec.to_ascii_lowercase().as_str() {
-                // Asked in their own format, the server sends the file as
-                // it is: styles and positions kept.
-                "ass" => ("ass", "ass"),
-                "ssa" => ("ssa", "ass"),
-                "webvtt" | "vtt" => ("vtt", "webvtt"),
-                _ => ("srt", "srt"),
-            };
-            PlaySubtitle {
-                url: api.subtitle_url(&item.id, s.index, ext),
-                language: s.language.clone(),
-                title: s.title.clone(),
-                forced: s.is_forced,
-                default: s.is_default,
-                format: Some(format.into()),
-            }
-        })
-        .collect()
-}
-
-/// What the player may skip, in order. Unknown kinds and empty ones are
-/// left out.
-pub fn segments(list: &[Segment]) -> Vec<PlaySegment> {
-    let mut v: Vec<PlaySegment> = list
-        .iter()
-        .filter_map(|s| {
-            let kind = match s.kind.as_str() {
-                "Intro" => SegmentKind::Intro,
-                "Outro" => SegmentKind::Outro,
-                "Recap" => SegmentKind::Recap,
-                "Preview" => SegmentKind::Preview,
-                "Commercial" => SegmentKind::Commercial,
-                _ => return None,
-            };
-            let (start_ms, end_ms) = (s.start_ticks / 10_000, s.end_ticks / 10_000);
-            // Under a second isn't worth a button.
-            (end_ms > start_ms + 1_000).then_some(PlaySegment { kind, start_ms, end_ms })
-        })
-        .collect();
-    v.sort_by_key(|s| s.start_ms);
-    v
-}
-
 /// The About panel's content.
-pub fn about(item: &Item, d: &Details, poster: Option<&Path>) -> PlayAbout {
+pub fn about(item: &Item, d: &Details, poster: Option<&Path>) -> About {
     let names = |kind: &str, max: usize| -> Option<String> {
         let v: Vec<&str> = d.people.iter().filter(|p| p.kind == kind && !p.name.is_empty()).map(|p| p.name.as_str()).take(max).collect();
         (!v.is_empty()).then(|| v.join(", "))
     };
     let mut credits = Vec::new();
     if let Some(n) = names("Director", 2) {
-        credits.push(("Director".to_string(), n));
+        credits.push(Credit { role: "Director".into(), name: n });
     }
     if let Some(n) = names("Actor", STARRING) {
-        credits.push(("Starring".to_string(), n));
+        credits.push(Credit { role: "Starring".into(), name: n });
     }
-    PlayAbout {
+    About {
         // An episode: its own name, its show's is the player's title.
-        title: if item.kind == Kind::Episode { item.name.clone() } else { String::new() },
-        year: item.production_year,
-        runtime_min: item.runtime_ms().map(|ms| (ms / 60_000) as u32).filter(|m| *m > 0),
-        score: d.community_rating.filter(|r| *r > 0.0),
+        title: (item.kind == Kind::Episode).then(|| item.name.clone()),
+        year: item.production_year.map(i64::from),
+        runtime_min: item.runtime_ms().map(|ms| (ms / 60_000) as i64).filter(|m| *m > 0),
+        score: d.community_rating.filter(|r| *r > 0.0).map(f64::from),
         rating: item.official_rating.clone().filter(|r| !r.is_empty()),
-        genres: d.genres.clone(),
-        overview: item.overview.clone(),
-        credits,
+        genres: (!d.genres.is_empty()).then(|| d.genres.clone()),
+        overview: (!item.overview.is_empty()).then(|| item.overview.clone()),
+        credits: (!credits.is_empty()).then_some(credits),
         poster: poster.map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
 /// The chapters, in order. One chapter alone isn't worth a button.
 pub fn chapters(d: &Details) -> Vec<Chapter> {
-    let mut v: Vec<Chapter> = d.chapters.iter().map(|c| Chapter { title: c.name.trim().to_string(), start_ms: c.start_ms() }).collect();
+    let mut v: Vec<Chapter> =
+        d.chapters.iter().map(|c| Chapter { title: Some(c.name.trim().to_string()).filter(|t| !t.is_empty()), start_ms: c.start_ms() as i64 }).collect();
     v.sort_by_key(|c| c.start_ms);
     v.dedup_by_key(|c| c.start_ms);
     if v.len() < 2 {
@@ -218,40 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn subtitle_files_and_segments_for_the_player() {
-        let user = crate::api::User { id: "u1".into(), name: "Ana".into(), token: "tok".into() };
-        let api = Api::new(tvos_http::Client::default(), "http://jf:8096", "dev", Some(user));
-        let mut film = Item::default();
-        film.id = "f1".into();
-        let streams: Vec<MediaStream> = serde_json::from_str(
-            r#"[{"Type":"Video","Codec":"h264","Index":0},
-                {"Type":"Subtitle","Codec":"subrip","Index":2,"IsExternal":true,"IsTextSubtitleStream":true,"Language":"fre","IsForced":true},
-                {"Type":"Subtitle","Codec":"ass","Index":3,"IsExternal":true,"IsTextSubtitleStream":true,"Language":"eng","Title":"SDH","IsDefault":true},
-                {"Type":"Subtitle","Codec":"subrip","Index":4,"IsTextSubtitleStream":true,"Language":"eng"},
-                {"Type":"Subtitle","Codec":"PGSSUB","Index":5,"IsExternal":true,"IsTextSubtitleStream":false}]"#,
-        )
-        .unwrap();
-        let s = subtitles(&api, &film, &streams);
-        assert_eq!(s.len(), 2, "files next to the video, as text: not the file's own, not pictures");
-        assert_eq!(s[0].url, "http://jf:8096/Videos/f1/f1/Subtitles/2/Stream.srt");
-        assert_eq!((s[0].language.as_str(), s[0].forced, s[0].default, s[0].format.as_deref()), ("fre", true, false, Some("srt")));
-        assert_eq!((s[1].url.ends_with("/Subtitles/3/Stream.ass"), s[1].title.as_str(), s[1].default), (true, "SDH", true));
-        assert!(!s[0].url.contains("tok"), "the token goes in the headers");
-        let list: Vec<Segment> = serde_json::from_str(
-            r#"[{"Type":"Outro","StartTicks":30000000000,"EndTicks":36000000000},
-                {"Type":"Intro","StartTicks":600000000,"EndTicks":1500000000},
-                {"Type":"Unknown","StartTicks":0,"EndTicks":100000000},
-                {"Type":"Recap","StartTicks":0,"EndTicks":5000000}]"#,
-        )
-        .unwrap();
-        let v = segments(&list);
-        assert_eq!(
-            v.iter().map(|s| (s.kind, s.start_ms, s.end_ms)).collect::<Vec<_>>(),
-            [(SegmentKind::Intro, 60_000, 150_000), (SegmentKind::Outro, 3_000_000, 3_600_000)]
-        );
-    }
-
-    #[test]
     fn about_and_chapters_from_the_server() {
         let item: Item = serde_json::from_str(
             r#"{"Id":"0123456789abcdef0123456789abcdef","Name":"Big Buck Bunny","Type":"Movie","Overview":"A rabbit.",
@@ -265,12 +174,14 @@ mod tests {
         )
         .unwrap();
         let a = about(&item, &d, Some(Path::new("/data/p.jpg")));
-        assert_eq!(a.title, "", "a film's name is the player's title");
-        assert_eq!((a.year, a.runtime_min, a.score, a.rating.as_deref()), (Some(2008), Some(10), Some(6.8), None));
-        assert_eq!(a.credits, [("Director".to_string(), "Sacha Goedegebure".to_string()), ("Starring".to_string(), "A".to_string())]);
+        assert_eq!(a.title, None, "a film's name is the player's title");
+        assert_eq!((a.year, a.runtime_min, a.rating.as_deref()), (Some(2008), Some(10), None));
+        assert!((a.score.unwrap() - 6.8).abs() < 1e-6);
+        let credit = |role: &str, name: &str| Credit { role: role.into(), name: name.into() };
+        assert_eq!(a.credits, Some(vec![credit("Director", "Sacha Goedegebure"), credit("Starring", "A")]));
         assert_eq!(a.poster.as_deref(), Some("/data/p.jpg"));
         let c = chapters(&d);
-        assert_eq!(c.iter().map(|c| (c.title.as_str(), c.start_ms)).collect::<Vec<_>>(), [("Previously on", 0), ("Intro", 15_000)]);
+        assert_eq!(c.iter().map(|c| (c.title.as_deref(), c.start_ms)).collect::<Vec<_>>(), [(Some("Previously on"), 0), (Some("Intro"), 15_000)]);
         let one: Details = serde_json::from_str(r#"{"Chapters":[{"Name":"Chapter 1","StartPositionTicks":0}],"People":null}"#).unwrap();
         assert!(chapters(&one).is_empty(), "one chapter: no button");
     }

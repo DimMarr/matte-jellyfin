@@ -5,7 +5,7 @@
 
 use crate::api::View;
 use serde::{Deserialize, Serialize};
-use tvos_app::CacheStorage;
+use tvos_storage::CacheStorage;
 
 /// Where they were kept before CacheStorage, in the data folder: removed
 /// at start.
