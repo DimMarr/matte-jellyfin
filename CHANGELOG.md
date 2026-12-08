@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Home's featured banner shows the films and shows last added to the
+  server and not watched yet, full screen with their backdrop, logo,
+  year, genres, runtime or seasons, rating and overview. Watch plays a
+  film from where it was left, or opens a show on its page.
+
 ## [0.4.0] - 2026-12-08
 
 ### Changed
