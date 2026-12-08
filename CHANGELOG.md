@@ -12,6 +12,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server and not watched yet, full screen with their backdrop, logo,
   year, genres, runtime or seasons, rating and overview. Watch plays a
   film from where it was left, or opens a show on its page.
+  
+### Changed
+
+- The package on ghcr.io has a description, a version, its license and a
+  link to this repository (OCI annotations).
 
 ## [0.4.0] - 2026-12-08
 
