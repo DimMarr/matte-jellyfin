@@ -1,7 +1,7 @@
 [package]
 name = "tvos-jellyfin"
 description = "Jellyfin for TV OS: a Jellyfin server's films and shows, played with the system player"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
