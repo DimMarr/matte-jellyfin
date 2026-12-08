@@ -6,13 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Added
 
 - Home's featured banner shows the films and shows last added to the
   server and not watched yet, full screen with their backdrop, logo,
   year, genres, runtime or seasons, rating and overview. Watch plays a
   film from where it was left, or opens a show on its page.
-  
+
 ### Changed
 
 - The package on ghcr.io has a description, a version, its license and a
@@ -147,7 +149,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.2.0...v0.3.0
