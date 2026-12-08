@@ -21,10 +21,6 @@ description = "Sign in with the remote or with your phone, browse your films and
 color = "#6B4FC8"
 mono = "Je"
 icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
-screenshots = [
-    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/films.png",
-    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/film.png",
-]
 categories = ["video"]
 # The key the release workflow signs with (cosign.pub; its private half is
 # the COSIGN_PRIVATE_KEY secret). Until the placeholder is replaced by it,
