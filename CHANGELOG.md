@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-08
+
 ### Changed
 
 - A new look, after the Apple TV app's. The sections are tabs across the
@@ -169,7 +171,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.0...v0.3.1
