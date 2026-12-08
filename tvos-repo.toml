@@ -23,11 +23,11 @@ mono = "Je"
 icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
 categories = ["video"]
 # The key the release workflow signs with (cosign.pub; its private half is
-# the COSIGN_PRIVATE_KEY secret). Until the placeholder is replaced by it,
-# nothing verifies. To rotate: add the new key next to this one, then mark
-# this one `revoked = true`.
+# the COSIGN_PRIVATE_KEY secret). To rotate: add the new key next to this
+# one, then mark this one `revoked = true`.
 keys = [{ id = "2026-12", pem = """
 -----BEGIN PUBLIC KEY-----
-REPLACE-WITH-DIMMARR-COSIGN-PUB
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExWgV50u/MeZlQbtULAUqRzUtCcuT
+TXtIx0rJiYfQvIvKpNrubBpAe97uEcEBHhA8tNIUWWms0vGdJmCa67/vsA==
 -----END PUBLIC KEY-----
 """ }]
