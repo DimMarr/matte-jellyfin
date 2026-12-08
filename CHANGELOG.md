@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The package on ghcr.io has a description, a version, its license and a
+  link to this repository (OCI annotations).
+
 ## [0.4.0] - 2026-12-08
 
 ### Changed
