@@ -2,9 +2,9 @@
 
 import { Theme, Icons } from "@tvos/theme.slint";
 import { NavEntry, SettingRow } from "@tvos/types.slint";
-import { JellyfinScreen, PosterTile, HomeHead, HomeCard } from "screen.slint";
+import { JellyfinScreen, PosterTile, PageButton, HomeHead, HomeCard } from "screen.slint";
 
-export { Icons, NavEntry, SettingRow, PosterTile, HomeHead, HomeCard }
+export { Icons, NavEntry, SettingRow, PosterTile, PageButton, HomeHead, HomeCard }
 
 export component JellyfinWindow inherits Window {
     preferred-width: 1920px;
@@ -50,6 +50,20 @@ export component JellyfinWindow inherits Window {
     in property <float> countdown-progress;
     in property <bool> has-still;
     in property <image> still;
+    in property <bool> has-backdrop;
+    in property <bool> has-featured;
+    in property <int> featured-count;
+    in property <int> featured-index;
+    in property <bool> has-hero-logo;
+    in property <image> hero-logo;
+    in property <bool> on-watch;
+    in property <image> backdrop;
+    in property <[PageButton]> page-buttons;
+    in property <[PosterTile]> shelf;
+    in property <int> shelf-first;
+    in property <int> shelf-kind;
+    in property <string> shelf-title;
+    in property <length> shelf-scroll;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -96,5 +110,19 @@ export component JellyfinWindow inherits Window {
         countdown-progress: root.countdown-progress;
         has-still: root.has-still;
         still: root.still;
+        has-backdrop: root.has-backdrop;
+        backdrop: root.backdrop;
+        has-featured: root.has-featured;
+        featured-count: root.featured-count;
+        featured-index: root.featured-index;
+        has-hero-logo: root.has-hero-logo;
+        hero-logo: root.hero-logo;
+        on-watch: root.on-watch;
+        page-buttons: root.page-buttons;
+        shelf: root.shelf;
+        shelf-first: root.shelf-first;
+        shelf-kind: root.shelf-kind;
+        shelf-title: root.shelf-title;
+        shelf-scroll: root.shelf-scroll;
     }
 }

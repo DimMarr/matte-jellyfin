@@ -60,7 +60,15 @@ sign-ins don't move to the sandboxed app. Sign in again once.
     <td align="center">…or sign in with your phone (Quick Connect)</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/film.png" alt="A film's page: poster, year, length, rating, overview and Play"></td>
+    <td><img src="docs/screenshots/home.png" alt="Home: a featured show full screen with Watch, and Continue watching along the bottom"></td>
+    <td><img src="docs/screenshots/saga.png" alt="A collection's page: Resume the film in progress, the collection's films below"></td>
+  </tr>
+  <tr>
+    <td align="center">Home: what was added last, and what you are watching</td>
+    <td align="center">A collection, resumed where you are</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/film.png" alt="A film's page over its backdrop: year, length, rating, overview, Play and Mark as watched"></td>
     <td><img src="docs/screenshots/search.png" alt="Search: films and shows found as you type"></td>
   </tr>
   <tr>
@@ -80,9 +88,12 @@ sign-ins don't move to the sandboxed app. Sign in again once.
 - **Signing in**: the server's address (one copied from a browser works),
   then a user from its list, a user name and password typed on the system
   keyboard, or Quick Connect. Several servers, each with its own user.
-- **Home**: continue watching, next up, and what is new in each library.
+- **Home**: the films and shows last added take turns full screen, with
+  their backdrop and logo (Watch plays a film, opens a show), above
+  *Continue watching*: films and episodes left in the middle, then the
+  next episode of each show you follow.
 - **Browsing**: the server's own libraries (films, shows, collections),
-  each its own section in your order; seasons and episodes, collections'
+  each its own tab across the top, in your order; seasons and episodes, collections'
   films, with posters, progress bars and watched marks, sorted the way
   you like each library, with a letter rail to jump through long ones. Search across all of them.
   A show's page resumes it where you are in one press; anything can be
