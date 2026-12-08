@@ -29,22 +29,24 @@ chapters.
 On the box: open **App Store** on Home, pick **Jellyfin**, then **Install**.
 Jellyfin is in TV OS's own repository; on a box whose App Store doesn't
 list it yet, add this repository in **App Store > Repositories**: type
-`DimMarr/tvos-jellyfin`. The App Store installs the latest release, checks
-its SHA-256 and puts it on Home; it says when an update is out. **Remove**
-in the same place uninstalls it.
+`DimMarr/tvos-jellyfin`. The App Store installs the latest release
+(`ghcr.io/dimmarr/tvos-jellyfin:latest`), checks its signature and puts it
+on Home; it says when an update is out. **Remove** in the same place
+uninstalls it.
 
-By hand (a box without the App Store, or a version of your own): download
-`tvos-jellyfin-<version>-x86_64-linux-gnu.tar.gz` and its `.sha256` from the
-[latest release](https://github.com/DimMarr/tvos-jellyfin/releases/latest),
-then, on the data partition:
+Jellyfin runs sandboxed: in a container of its own, with only the network
+and its own storage (Settings > Apps shows it under *Sandboxed apps*, with
+the permission *The internet and your network*). Its releases are signed;
+the box checks the signature at every install and every launch.
+
+By hand, from a shell on the box:
 
 ```sh
-sha256sum -c tvos-jellyfin-*.tar.gz.sha256
-mkdir -p apps/dev.dimmarr.jellyfin
-tar -xzf tvos-jellyfin-*.tar.gz -C apps/dev.dimmarr.jellyfin
+tvos-appctl install ghcr.io/dimmarr/tvos-jellyfin:latest --repo tvos-repo.toml
 ```
 
-Restart the box: Jellyfin is on Home.
+Moving from a version before 0.4 (an installed app, not sandboxed): your
+sign-ins don't move to the sandboxed app. Sign in again once.
 
 ## Features
 
@@ -86,8 +88,8 @@ Restart the box: Jellyfin is on Home.
   A show's page resumes it where you are in one press; anything can be
   marked watched or unwatched.
 - **Playing**: direct play with the system player, which gets the title's
-  overview, chapters, subtitle files and the parts to skip (intro,
-  credits). Where you stopped goes back to the server, so
+  overview and chapters, and plays the subtitles in the file. Where you
+  stopped goes back to the server, so
   Jellyfin on your phone picks up there. When an episode ends, the next
   one (into the next season too) starts after a 10-second countdown you
   can cancel.
@@ -96,39 +98,52 @@ Restart the box: Jellyfin is on Home.
 
 **Your password and token.** The password is typed on the system's own
 keyboard and only ever reaches this app, which sends it to your server and
-keeps only the access token (in its LocalStorage, readable by it alone).
+keeps only the access token (in its own storage, in its sandbox, readable
+by it alone).
 The token travels in a header, never in a URL, and never appears in a log.
 Plain HTTP is allowed only to a server on your home network, and the
 sign-in page says *Not encrypted* when it is.
 
 **Not yet**: transcoding (what the box can't decode is refused, nothing is
-converted on the server), Live TV, music, photos.
+converted on the server), Live TV, music, photos. TV OS's sandbox doesn't
+offer these yet, so the app doesn't either: subtitle files next to the
+video, skipping the intro and credits, and following Reduce motion.
 
 ## Build it
 
-You need Rust (see `rust-version` in [Cargo.toml](Cargo.toml)). The TV OS
-SDK (`tvos-app`, `tvos-http`) is fetched from the TV OS repository at the
+You need Rust (see `rust-version` in [Cargo.toml](Cargo.toml)) and zstd.
+The TV OS crates (`tvos-sdk`, `tvos-http`, `tvos-storage`, and
+`tvos-app-build` for the UI) are fetched from the TV OS repository at the
 commit `Cargo.toml` pins.
 
 ```sh
 cargo test                  # unit tests, and screens rendered headless
-tools/package.sh            # dist/tvos-jellyfin-<version>-x86_64-linux-gnu.tar.gz + .sha256
+tools/payload.sh            # payload.tar.zst: the static program, the container's /
 tools/screenshots.sh        # docs/screenshots/, from a made-up server
 ```
 
+The app is an OCI artifact: [manifest.json](manifest.json) (its id,
+version, permissions and limits), `payload.tar.zst` and its banner,
+`jellyfin-tile.png`. A `vX.Y.Z` tag pushes, signs and publishes it
+([release.yml](.github/workflows/release.yml)).
+
 ### Run it on a PC
 
-Inside TV OS's desktop session (a TV OS checkout next to this one), with
-this app as an installed app:
+On TV OS's QEMU image (a TV OS checkout next to this one; its
+`tools/qemu-apps.py` shows how to boot it with a folder on a disk), packed
+and signed with a development key:
 
 ```sh
-cargo build
-app=../tvos/target-data/apps/dev.dimmarr.jellyfin
-mkdir -p $app/bin
-cp app.toml jellyfin-tile.png jellyfin-icon.png $app/
-cp target/debug/tvos-jellyfin $app/bin/
-cd ../tvos && just run-desktop
+tools/payload.sh
+mkdir -p payload && tar --zstd -xf payload.tar.zst -C payload
+tvos-appctl keygen dev-key
+tvos-appctl pack manifest.json payload out/jellyfin --tag 0.0.1 \
+  --key dev-key/key.pem --reference ghcr.io/dimmarr/tvos-jellyfin --banner jellyfin-tile.png
 ```
+
+Then, on the image: `tvos-appctl install oci:<dir>/jellyfin:0.0.1 --repo <repo.toml>`
+(a repository file with `dev-key/key.pub`), open it from Home, and read
+`tvos-appctl logs dev.dimmarr.jellyfin`.
 
 Or on its own, headless, with the made-up server:
 
@@ -138,9 +153,12 @@ cargo run -- --headless --data /tmp/jf --script "library-demo right ok shot:/tmp
 
 ## How it works
 
-The app is its own process, started by the TV OS shell and drawing its UI
-with Slint into memory the shell shares with it
+The app runs sandboxed: its own process in a container, reaching the system
+only through TV OS's Varlink APIs (the UI, the player, Home's rows, toasts),
+and drawing its UI with Slint into buffers the shell maps
 ([TV OS apps](https://github.com/RichardDorian/tvos/tree/main/docs/apps)).
+`src/platform.rs` is TV OS's own, unchanged; `src/system/` is the app's
+handle on the system, and runs it headless for tests and screenshots.
 `src/nav.rs` moves the focus, `src/api.rs` talks to the server,
 `src/session.rs` keeps the servers and tokens, and `src/next_up.rs`
 publishes Home's row. Every request runs on a worker thread. The design

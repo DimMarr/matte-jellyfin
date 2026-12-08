@@ -158,17 +158,6 @@ pub struct Details {
     pub media_streams: Vec<MediaStream>,
 }
 
-/// A part of a title the viewer may skip.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct Segment {
-    /// "Intro", "Outro", "Recap", "Preview", "Commercial", "Unknown".
-    #[serde(rename = "Type", deserialize_with = "or_default")]
-    pub kind: String,
-    pub start_ticks: u64,
-    pub end_ticks: u64,
-}
-
 /// One stream of an item's file, as the server describes it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -818,29 +807,6 @@ impl Api {
     /// Genres, people, chapters and streams of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
         self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
-    }
-
-    /// A subtitle file of `id`'s, stream `index`, as `format` ("srt",
-    /// "ass", "vtt"): the server converts between text formats.
-    pub fn subtitle_url(&self, id: &str, index: i64, format: &str) -> String {
-        format!("{}/Videos/{id}/{id}/Subtitles/{index}/Stream.{format}", self.url)
-    }
-
-    /// Where `id` has an intro, credits, a recap... (Jellyfin 10.10 and
-    /// later; empty before).
-    pub fn segments(&self, id: &str) -> Result<Vec<Segment>, Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "PascalCase")]
-        struct Answer {
-            #[serde(default, deserialize_with = "or_default")]
-            items: Vec<Segment>,
-        }
-        match self.get::<Answer>(&format!("/MediaSegments/{id}")) {
-            Ok(a) => Ok(a.items),
-            // Older servers have no such thing.
-            Err(Error::Status(404)) => Ok(Vec::new()),
-            Err(e) => Err(e),
-        }
     }
 
     /// The poster, about `width` pixels wide.

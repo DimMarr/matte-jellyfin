@@ -6,6 +6,24 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Jellyfin is a sandboxed app (TV OS decisions 0035 to 0040): an OCI
+  artifact on ghcr.io, signed with cosign, run in a container of its own
+  with only the network. The App Store installs it from
+  `ghcr.io/dimmarr/tvos-jellyfin`; `tvos-repo.toml` is format 2.
+- Sign-ins from an earlier version don't move to the sandboxed app: sign in
+  again once.
+
+### Removed
+
+Until TV OS's sandbox offers them:
+
+- Subtitle files next to the video (the subtitles in the file still play).
+- Skipping the intro, credits and recaps.
+- Following Reduce motion.
+- Moving several rows at once while a key is held.
+
 ## [0.3.1] - 2026-12-07
 
 ### Added

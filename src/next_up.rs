@@ -5,16 +5,17 @@
 //!
 //! Home shows the row while Jellyfin isn't running, so it is refreshed
 //! when the app starts signed in, after signing in and after playback;
-//! signing out takes it off Home. Its stills are in LocalStorage, not the
-//! cache: Home must keep showing them while the app isn't running
-//! (docs/apps/storage.md in TV OS).
+//! signing out takes it off Home. Its stills are in LocalStorage (under
+//! `/data`), not the cache: they are what Home shows after a refresh. The
+//! shell copies each one when the row is published.
 
 use crate::api::{Api, Item};
+use crate::system::content::{Item as Card, Kind, Publish};
 use std::path::PathBuf;
-use tvos_app::{Channel, ChannelKind, ContentItem, LocalStorage};
 use tvos_http::Error;
+use tvos_storage::LocalStorage;
 
-/// The channel's id, unique within the app.
+/// The row's id, unique within the app.
 pub const CHANNEL: &str = "next-up";
 /// Cards in the row: a glance, not the library.
 const SHOWN: usize = 10;
@@ -97,22 +98,22 @@ fn episode_line(i: &Item) -> String {
 }
 
 /// Home's Up next row from Next up.
-pub fn channel(items: &[(Item, Option<PathBuf>)]) -> Channel {
-    Channel {
+pub fn row(items: &[(Item, Option<PathBuf>)]) -> Publish {
+    Publish {
         id: CHANNEL.into(),
-        kind: ChannelKind::UpNext,
-        title: "Next up".into(),
+        kind: Kind::UpNext,
+        title: Some("Next up".into()),
         items: items
             .iter()
-            .map(|(i, still)| ContentItem {
+            .map(|(i, still)| Card {
                 id: i.id.clone(),
                 title: if i.series_name.is_empty() { i.name.clone() } else { i.series_name.clone() },
-                subtitle: episode_line(i),
+                subtitle: Some(episode_line(i)),
                 uri: uri(&i.id),
-                image: still.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                picture: still.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 // Left in the middle: how far.
-                progress: (i.resume_ms() > 0).then(|| i.progress()),
-                ..Default::default()
+                progress: (i.resume_ms() > 0).then(|| f64::from(i.progress())),
+                featured: None,
             })
             .collect(),
     }
@@ -134,15 +135,15 @@ mod tests {
     #[test]
     fn the_row_names_the_show_and_opens_the_episode() {
         let id = "0123456789abcdef0123456789abcdef";
-        let items = vec![(episode(id, "Severance", 2, 4, "Woe's Hollow"), Some(PathBuf::from("/data/app-data/dev.dimmarr.jellyfin/next-up/x.jpg")))];
-        let c = channel(&items);
-        assert_eq!((c.id.as_str(), c.kind), (CHANNEL, ChannelKind::UpNext));
+        let items = vec![(episode(id, "Severance", 2, 4, "Woe's Hollow"), Some(PathBuf::from("/data/local-storage/next-up/x.jpg")))];
+        let c = row(&items);
+        assert_eq!((c.id.as_str(), c.kind), (CHANNEL, Kind::UpNext));
         let card = &c.items[0];
         assert_eq!(card.title, "Severance");
-        assert_eq!(card.subtitle, "S2 · E4 · Woe's Hollow");
+        assert_eq!(card.subtitle.as_deref(), Some("S2 · E4 · Woe's Hollow"));
         assert_eq!(card.uri, format!("jellyfin://item/{id}"));
         assert_eq!(card.progress, Some(0.25), "left a quarter of the way in");
-        assert_eq!(card.image.as_deref(), Some("/data/app-data/dev.dimmarr.jellyfin/next-up/x.jpg"));
+        assert_eq!(card.picture.as_deref(), Some("/data/local-storage/next-up/x.jpg"));
         assert_eq!(item_of(&card.uri), Some(id));
     }
 

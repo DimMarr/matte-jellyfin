@@ -77,7 +77,7 @@ fn a_film_plays_with_the_token_in_the_headers_only() {
     let (_, log) = render("play", "library-demo down right ok ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
     assert!(play.contains("/Videos/f000/stream?static=true"), "{play}");
-    assert!(play.contains(r#""headers":[["Authorization","…"]]"#), "{play}");
+    assert!(play.contains(r#""headers":[{"name":"Authorization","value":"…"}]"#), "{play}");
     assert!(!log.contains("Token="), "the token is never logged");
 }
 

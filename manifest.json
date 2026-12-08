@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.dimmarr.jellyfin",
+  "version": "0.3.1",
+  "name": "Jellyfin",
+  "entrypoint": ["/app/bin/tvos-jellyfin"],
+  "arch": "x86_64",
+  "min_api": { "ui": 1, "lifecycle": 1, "player": 1, "content": 1, "notify": 1 },
+  "permissions": ["network"],
+  "limits": { "memory_mib": 384, "pids": 64 },
+  "color": "#6B4FC8",
+  "mono": "Je",
+  "handles": ["jellyfin"]
+}

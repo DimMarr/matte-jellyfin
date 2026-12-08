@@ -4,8 +4,9 @@ Thanks for helping. Issues and pull requests are welcome.
 
 ## Build and test
 
-You need Rust (stable, at least the `rust-version` in `Cargo.toml`). The TV
-OS SDK is fetched from the TV OS repository at the commit `Cargo.toml` pins.
+You need Rust (stable, at least the `rust-version` in `Cargo.toml`) and
+zstd. The TV OS crates are fetched from the TV OS repository at the commit
+`Cargo.toml` pins.
 
 ```sh
 cargo test                                       # unit tests and headless renders
@@ -34,14 +35,17 @@ To run it inside TV OS on a PC, see *Run it on a PC* in the README.
 ## Releasing
 
 1. Move *Unreleased* in `CHANGELOG.md` to a new version section.
-2. Set the same version in `Cargo.toml` and `app.toml` (`tools/version.sh`
-   checks they agree), commit `chore(release): vX.Y.Z`.
-3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the package
-   and publishes it with its SHA-256 and `tvos-package.toml`. That is all:
-   the App Store reads the latest release, so boxes see the update.
+2. Set the same version in `Cargo.toml` and `manifest.json`
+   (`tools/version.sh` checks they agree; each release must be higher than
+   the last, as a box refuses a downgrade), commit `chore(release): vX.Y.Z`.
+3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the static
+   payload, pushes it to `ghcr.io/dimmarr/tvos-jellyfin`, signs it with the
+   `COSIGN_PRIVATE_KEY` secret and tags it `latest`. That is all: the App
+   Store installs what `latest` is, so boxes see the update.
 
 ## Updating the TV OS SDK
 
-`tvos-app`, `tvos-http` and `tvos-app-build` are pinned to one TV OS commit.
-Bump all three `rev`s together, and keep `slint` at the version that commit
-uses.
+`tvos-sdk`, `tvos-http`, `tvos-storage` and `tvos-app-build` are pinned to
+one TV OS commit. Bump all four `rev`s together, keep `slint` at the version
+that commit uses, and copy `examples/hello-sandboxed/src/platform.rs` from
+it into `src/platform.rs` unchanged.

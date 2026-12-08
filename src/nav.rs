@@ -2,7 +2,7 @@
 //! behaviour is tested without a server or a window. What is on screen
 //! follows from the server's data, so the caller says (`Counts`).
 
-use tvos_app::{step, Action};
+use crate::system::{step, Action};
 
 /// The sections after the server's libraries, in the left pane's order.
 pub const SEARCH: &str = "Search";
