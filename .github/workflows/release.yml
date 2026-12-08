@@ -47,8 +47,15 @@ jobs:
           VERSION=${GITHUB_REF_NAME#v}
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # GHCR shows the description on the package's page; source
+          # links the package to this repository.
           oras push "$REPO:$VERSION" \
             --artifact-type application/vnd.tvos.app.v1 \
+            --annotation "org.opencontainers.image.title=Jellyfin" \
+            --annotation "org.opencontainers.image.description=Jellyfin client for TV OS: browse and play your Jellyfin server's films and shows" \
+            --annotation "org.opencontainers.image.version=$VERSION" \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.licenses=GPL-3.0-or-later" \
             --config manifest.json:application/vnd.tvos.app.config.v1+json \
             payload.tar.zst:application/vnd.tvos.app.payload.v1.tar+zstd \
             jellyfin-tile.png:application/vnd.tvos.app.banner.v1+png
