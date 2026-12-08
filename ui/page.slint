@@ -1,0 +1,216 @@
+// The page of a film, a show, a season or a collection: its backdrop
+// across the screen, its name and overview, a line of buttons, and a shelf
+// of what it holds (seasons, episodes, films). Rust says what is focused
+// (`focus`: a button, then the shelf's cards after them) and how far the
+// shelf is scrolled; `shelf` holds only the cards near the screen
+// (`shelf-first` is the index of shelf[0]).
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon } from "@tvos/components.slint";
+import { PosterTile, Poster } from "poster.slint";
+
+// A button of a page: Play, Resume, Mark as watched.
+export struct PageButton {
+    label: string,
+    icon: string,
+    // Said beside the buttons while it is focused: what it plays.
+    caption: string,
+}
+
+// A button as a pill: white when focused, frosted otherwise.
+component Pill {
+    in property <PageButton> button;
+    in property <bool> focused;
+    height: 72px;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    property <length> grow: root.focused ? 4px : 0px;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : #2A2F37E6;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
+    }
+    row := HorizontalLayout {
+        padding-left: 30px;
+        padding-right: 36px;
+        spacing: 14px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.button.icon;
+            filled: root.button.icon == Icons.play;
+            size: 26px;
+            color: root.focused ? Theme.ground : Theme.text;
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.button.label;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
+        }
+    }
+}
+
+export component PageView {
+    in property <bool> active;
+    in property <string> title;
+    in property <string> info;
+    in property <string> overview;
+    in property <bool> has-backdrop;
+    in property <image> backdrop; // shaded already where the text sits
+    in property <bool> has-poster;
+    in property <image> poster;
+    in property <[PageButton]> buttons;
+    in property <int> focused-at;
+    in property <[PosterTile]> shelf;
+    in property <int> shelf-first;
+    in property <int> shelf-kind; // 0 none, 1 posters, 2 episodes' stills
+    in property <string> shelf-title;
+    in property <length> shelf-scroll;
+    in property <string> empty-text;
+    in property <bool> error;
+    width: 1920px;
+    height: 1080px;
+
+    // The geometry Rust scrolls the shelf with (main.rs, SHELF_*).
+    property <length> shelf-top: 626px;
+    property <bool> stills: root.shelf-kind == 2;
+    property <length> card-width: root.stills ? 400px : 232px;
+    property <length> card-height: root.stills ? 225px : 348px;
+    property <length> pitch: root.card-width + (root.stills ? 36px : 40px);
+    property <bool> on-shelf: root.focused-at >= root.buttons.length;
+    // The button whose caption shows: the focused one, else the first.
+    property <int> captioned: root.on-shelf ? 0 : root.focused-at;
+
+    if root.has-backdrop: Image {
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
+        image-fit: cover;
+    }
+    // Without a backdrop, the poster stands at the right.
+    if !root.has-backdrop && root.has-poster: Rectangle {
+        x: root.width - Theme.margin-x - 300px;
+        y: 120px;
+        width: 300px;
+        height: 450px;
+        border-radius: Theme.radius-tile;
+        clip: true;
+        background: Theme.surface-2;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.poster;
+            image-fit: cover;
+        }
+    }
+
+    Text {
+        x: Theme.margin-x;
+        y: 140px;
+        width: 1180px;
+        text: root.title;
+        overflow: elide;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 76px;
+        font-weight: 600;
+        letter-spacing: -1px;
+    }
+    Text {
+        x: Theme.margin-x;
+        y: 246px;
+        width: 1180px;
+        text: root.info;
+        overflow: elide;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+        font-weight: 500;
+    }
+    Text {
+        x: Theme.margin-x;
+        y: 292px;
+        width: 1040px;
+        height: 104px;
+        text: root.overview;
+        wrap: word-wrap;
+        overflow: elide;
+        color: #D9DEE5;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+    }
+
+    HorizontalLayout {
+        x: Theme.margin-x;
+        y: 440px;
+        width: root.width - 2 * Theme.margin-x;
+        height: 72px;
+        spacing: 20px;
+        alignment: start;
+        for b[i] in root.buttons: Pill {
+            button: b;
+            focused: root.active && root.focused-at == i;
+        }
+    }
+    // Under the buttons: what the focused one plays.
+    if root.buttons.length > 0: Text {
+        x: Theme.margin-x + 4px;
+        y: 526px;
+        width: 1180px;
+        text: root.buttons[root.captioned].caption;
+        overflow: elide;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: 500;
+    }
+
+    if root.shelf-kind != 0: Text {
+        x: Theme.margin-x;
+        y: root.shelf-top - 46px;
+        text: root.shelf-title;
+        color: root.on-shelf ? Theme.text : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 28px;
+        font-weight: 600;
+    }
+    // The shelf runs to the screen's edges as it scrolls.
+    Rectangle {
+        x: 0;
+        y: root.shelf-top - 40px;
+        width: root.width;
+        height: root.height - self.y;
+        clip: true;
+        property <length> offset: root.shelf-scroll;
+        animate offset { duration: Theme.row-scroll; easing: Theme.ease; }
+        for t[i] in root.shelf: Poster {
+            x: Theme.margin-x + (root.shelf-first + i) * root.pitch - parent.offset;
+            y: 40px;
+            tile: t;
+            picture-width: root.card-width;
+            picture-height: root.card-height;
+            placeholder: root.stills ? Icons.tv : Icons.film;
+            focused: root.active && root.focused-at == root.buttons.length + root.shelf-first + i;
+        }
+    }
+    if root.shelf.length == 0 && root.empty-text != "": Text {
+        x: Theme.margin-x;
+        y: root.shelf-top;
+        width: 1180px;
+        text: root.empty-text;
+        wrap: word-wrap;
+        color: root.error ? Theme.danger : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+    }
+}

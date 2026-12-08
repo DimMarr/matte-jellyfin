@@ -29,9 +29,9 @@ slint::include_modules!();
 
 use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User, View, ViewKind};
 use nav::{Counts, Effect, Nav, Place, Step, ACCOUNT, COLUMNS, SEARCH};
-use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -57,11 +57,20 @@ const SETUP_ROW: f32 = 120.0;
 ///
 /// Posters in the grid and on Home.
 const POSTER: (u32, u32) = (232, 348);
-/// The poster of an open page.
-const PAGE_POSTER: (u32, u32) = (320, 480);
+/// The poster of an open page that has no backdrop.
+const PAGE_POSTER: (u32, u32) = (300, 450);
+/// An open page's backdrop: it fills the screen.
+const BACKDROP: (u32, u32) = (1920, 1080);
+/// An episode's still on its season's shelf, 16:9.
+const EPISODE: (u32, u32) = (400, 225);
+/// Geometry of ui/page.slint's shelf: from card to card, posters and
+/// stills, and the width it shows between the margins.
+const SHELF_PITCH: f32 = 272.0;
+const SHELF_EPISODE_PITCH: f32 = 436.0;
+const SHELF_VIEW: f32 = 1728.0;
 /// Jellyfin's logo, on the setup screen and above the sections.
 const LOGO: u32 = 420;
-const LOGO_SMALL: u32 = 64;
+const LOGO_SMALL: u32 = 52;
 /// About 240 kB each on a 1080p screen.
 const POSTERS_KEPT: usize = 80;
 /// The most titles a jump to a letter loads at once.
@@ -116,19 +125,36 @@ struct Shelf {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ShelfKind {
-    /// Left in the middle: OK resumes it.
-    Resume,
-    /// The next episode of each show being watched: OK plays it.
+    /// The films and shows last added, in turn above Watch: OK plays a
+    /// film, opens a show.
+    Featured,
+    /// What was left in the middle, films and episodes, then the next
+    /// episode of each show being watched: OK plays it.
     NextUp,
-    /// New in a library: OK opens its page.
-    Latest,
 }
 
-/// Cards in each row of Home.
-const SHELF: usize = 16;
-/// Home's rows: their name, then posters.
-const HOME_ROW: f32 = 528.0;
-const HOME_HEADING: f32 = 52.0;
+/// Home's featured titles, and Next up's cards.
+const FEATURED: usize = 8;
+const NEXT_UP: usize = 12;
+/// How long a featured title stays before the next, as on the system's
+/// Home (unless Watch has the focus).
+const FEATURED_EVERY: Duration = Duration::from_secs(10);
+/// Geometry of ui/browse.slint: Next up's cards (16:9), from one to the
+/// next, how many show across; the box a featured title's logo fits in.
+const CARD: (u32, u32) = (352, 198);
+const CARD_PITCH: f32 = 392.0;
+const CARD_ACROSS: usize = 4;
+const HERO_LOGO: (u32, u32) = (540, 200);
+/// A library's posters start under the tabs and the sort button; once
+/// scrolled, the focused row stands this far from the top, the row above
+/// it peeking.
+const GRID_TOP: f32 = 250.0;
+const GRID_FOCUS_Y: f32 = 300.0;
+/// Home's backdrop is asked for once the focus rests on a title (longer
+/// than a held key repeats), unless it was shown lately.
+const BACKDROP_REST: Duration = Duration::from_millis(300);
+/// The backdrops kept: five at 1080p (6 MB each), one at 4K.
+const BACKDROPS_BYTES: usize = 32 << 20;
 
 /// Films or shows, loaded a page at a time.
 #[derive(Default)]
@@ -153,6 +179,8 @@ struct Page {
     error: Option<String>,
     /// A show's: the episode its first button plays, once the server said.
     next: Next,
+    /// How far its shelf is scrolled, kept while a page is over it.
+    shelf_scroll: f32,
 }
 
 /// What a show's first button plays, as far as the server said.
@@ -239,10 +267,38 @@ fn episode_number(i: &Item, season: bool) -> String {
     }
 }
 
+/// Which of a title's pictures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pic {
+    Primary,
+    Backdrop,
+    /// Kept with its transparency, fitted in the size asked.
+    Logo,
+}
+
+/// A picture decoded, still to be put in a `slint::Image` (on the UI
+/// thread: they aren't `Send`).
+enum Decoded {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl Decoded {
+    fn image(self) -> slint::Image {
+        match self {
+            Decoded::Rgb(b) => slint::Image::from_rgb8(b),
+            Decoded::Rgba(b) => slint::Image::from_rgba8(b),
+        }
+    }
+}
+
 struct PosterJob {
     epoch: u64,
     api: Api,
     id: String,
+    pic: Pic,
+    /// Where it is kept: the id, or the id and the size of a still.
+    key: String,
     /// In the screen's pixels.
     size: (u32, u32),
 }
@@ -432,6 +488,17 @@ struct Jellyfin {
     /// The open page's poster at its size there: the title's id, the epoch
     /// it was asked in, and the poster once it is here.
     page_poster: Option<(String, u64, Option<slint::Image>)>,
+    /// Posters the server couldn't give, not asked again until the next
+    /// launch.
+    posters_failed: HashSet<String>,
+    /// Backdrops, shaded where the text sits, last shown last: going back
+    /// to a title shows its own at once. At most `BACKDROPS_BYTES`.
+    backdrops: VecDeque<(String, slint::Image)>,
+    /// The backdrop on its way, and the epoch it was asked in.
+    backdrop_asked: Option<(String, u64)>,
+    /// Backdrops the server couldn't give, not asked again until the next
+    /// launch.
+    backdrops_failed: HashSet<String>,
     queue: Option<PosterQueue>,
     scroll: f32,
     /// The user name and address last typed, to correct rather than type
@@ -456,10 +523,19 @@ struct Jellyfin {
     tell: Option<(Sender<Told>, JoinHandle<()>)>,
     /// Counts the next episode down.
     ticker: slint::Timer,
+    /// Home's backdrop: the title whose backdrop is wanted, the wait
+    /// before asking for it, and the one on screen until it comes.
+    backdrop_wanted: Option<String>,
+    backdrop_rest: slint::Timer,
+    /// Turns Home's featured titles.
+    featured_timer: slint::Timer,
+    backdrop_shown: Option<slint::Image>,
     m_tiles: Rc<VecModel<PosterTile>>,
     m_heads: Rc<VecModel<HomeHead>>,
     m_home: Rc<VecModel<HomeCard>>,
     m_rows: Rc<VecModel<SettingRow>>,
+    m_buttons: Rc<VecModel<PageButton>>,
+    m_shelf: Rc<VecModel<PosterTile>>,
 }
 
 thread_local! {
@@ -516,6 +592,9 @@ fn main() {
     ui.set_home_heads(ModelRc::from(m_heads.clone()));
     ui.set_home_cards(ModelRc::from(m_home.clone()));
     ui.set_rows(ModelRc::from(m_rows.clone()));
+    let (m_buttons, m_shelf) = (Rc::new(VecModel::default()), Rc::new(VecModel::default()));
+    ui.set_page_buttons(ModelRc::from(m_buttons.clone()));
+    ui.set_shelf(ModelRc::from(m_shelf.clone()));
     let private = session::private_store(app.local_storage());
     Session::migrate(app.data_dir(), &private);
     // Posters and stills were kept in the data folder before LocalStorage
@@ -549,6 +628,10 @@ fn main() {
         posters: HashMap::new(),
         poster_order: VecDeque::new(),
         page_poster: None,
+        posters_failed: HashSet::new(),
+        backdrops: VecDeque::new(),
+        backdrop_asked: None,
+        backdrops_failed: HashSet::new(),
         queue: None,
         scroll: 0.0,
         typed_user: String::new(),
@@ -563,10 +646,16 @@ fn main() {
         marking: false,
         tell: None,
         ticker: slint::Timer::default(),
+        backdrop_wanted: None,
+        backdrop_rest: slint::Timer::default(),
+        featured_timer: slint::Timer::default(),
+        backdrop_shown: None,
         m_tiles,
         m_heads,
         m_home,
         m_rows,
+        m_buttons,
+        m_shelf,
     };
     JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
     with(|j| j.show_sections());
@@ -682,7 +771,8 @@ fn details(i: &Item) -> String {
     }
     d.extend(i.official_rating.clone().filter(|r| !r.is_empty()));
     if let Some(n) = i.unplayed().filter(|n| *n > 0) {
-        d.push(format!("{} to watch", plural(n, "episode")));
+        let what = if i.kind == Kind::BoxSet { "title" } else { "episode" };
+        d.push(format!("{} to watch", plural(n, what)));
     }
     if i.played() {
         d.push("Watched".into());
@@ -709,6 +799,48 @@ fn decode_picture(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgb
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
+/// Decode a logo and fit it in `size`, its proportions and transparency
+/// kept.
+fn decode_logo(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+    let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    r.limits(limits);
+    let img = r.decode().map_err(|e| e.to_string())?;
+    let img = img.resize(size.0, size.1, image::imageops::FilterType::CatmullRom).into_rgba8();
+    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+/// Darken a page's backdrop where its text and shelf sit: towards the
+/// left, the bottom and, a little, the top. Done once in the picture's
+/// pixels: full-screen gradients drawn over it would be blended again at
+/// every redraw.
+fn shade_backdrop(p: &mut SharedPixelBuffer<Rgb8Pixel>) {
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // The design system's ground.
+    let ground = [0x0B as f32, 0x0D as f32, 0x10 as f32];
+    let rows: Vec<f32> = (0..h)
+        .map(|y| {
+            let v = y as f32 / h as f32;
+            // Under the shelf, and a little under the top.
+            let bottom = 0.94 * smooth((v - 0.38) / 0.42);
+            let top = 0.5 * (1.0 - smooth(v / 0.22));
+            bottom.max(top)
+        })
+        .collect();
+    let columns: Vec<f32> = (0..w).map(|x| 0.94 * (1.0 - smooth((x as f32 / w as f32 - 0.28) / 0.5))).collect();
+    for (i, px) in p.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % w, i / w);
+        let d = columns[x].max(rows[y]);
+        let mix = |c: u8, g: f32| (c as f32 * (1.0 - d) + g * d).round() as u8;
+        *px = Rgb8Pixel { r: mix(px.r, ground[0]), g: mix(px.g, ground[1]), b: mix(px.b, ground[2]) };
+    }
+}
+
 /// `length` logical pixels in the screen's pixels.
 fn on_screen(length: u32, scale: f32) -> u32 {
     ((length as f32 * scale).round() as u32).max(1)
@@ -726,14 +858,31 @@ fn poster_worker(q: PosterQueue) {
             }
         };
         let (w, h) = job.size;
-        let r = job.api.poster(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size));
+        let r = match job.pic {
+            Pic::Primary => job.api.poster(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size).map(Decoded::Rgb)),
+            Pic::Backdrop => job.api.backdrop(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size).map(Decoded::Rgb)),
+            Pic::Logo => job.api.logo(&job.id, w).map_err(|e| e.to_string()).and_then(|b| decode_logo(&b, job.size).map(Decoded::Rgba)),
+        };
         if let Err(e) = &r {
             log::info!("jellyfin: poster {}: {e}", job.id);
         }
         later(move |j| {
-            if j.epoch == job.epoch {
-                if let (Some(slot), Ok(b)) = (j.posters.get_mut(&job.id), r) {
-                    *slot = Some(slint::Image::from_rgb8(b));
+            // One of before a relaunch: launched() forgot it was asked.
+            if j.epoch != job.epoch {
+                return;
+            }
+            match r {
+                Ok(b) => {
+                    if let Some(slot) = j.posters.get_mut(&job.key) {
+                        *slot = Some(b.image());
+                    }
+                }
+                // Not asked again until the next launch: on every redraw
+                // it would be.
+                Err(_) => {
+                    j.posters.remove(&job.key);
+                    j.poster_order.retain(|k| *k != job.key);
+                    j.posters_failed.insert(job.key);
                 }
             }
         });
@@ -838,6 +987,10 @@ impl Jellyfin {
         self.pages.clear();
         self.posters.clear();
         self.poster_order.clear();
+        self.posters_failed.clear();
+        self.backdrops.clear();
+        (self.backdrop_asked, self.backdrop_wanted, self.backdrop_shown) = (None, None, None);
+        self.backdrops_failed.clear();
         self.scroll = 0.0;
     }
 
@@ -932,6 +1085,15 @@ impl Jellyfin {
     /// The app has started: a fresh look at the server.
     fn launched(&mut self) {
         self.epoch += 1;
+        // Pictures on their way are dropped with the rest: asked again when
+        // on screen. Those that failed get another try.
+        self.posters.retain(|_, p| p.is_some());
+        let posters = &self.posters;
+        self.poster_order.retain(|k| posters.contains_key(k));
+        self.posters_failed.clear();
+        self.backdrops_failed.clear();
+        // Home's is wanted again: the one shown stays until it is here.
+        self.backdrop_wanted = None;
         // Answers of before are dropped: Home is asked again, showing what
         // it had meanwhile.
         (self.home.loading, self.home.loaded, self.home.stale) = (false, false, false);
@@ -1038,7 +1200,8 @@ impl Jellyfin {
     fn rail(&self) -> Option<usize> {
         let l = self.libraries.get(self.nav.section)?;
         self.library_view()?;
-        if self.place() != Place::Library || self.sort().by != sort::By::Name || l.items.is_empty() {
+        // A single row needs no letters to jump through.
+        if self.place() != Place::Library || self.sort().by != sort::By::Name || l.total.max(l.items.len()) <= COLUMNS {
             return None;
         }
         Some(l.items.get(self.nav.item).map(|i| sort::item_letter(&i.sort_name, &i.name)).unwrap_or(0))
@@ -1106,26 +1269,43 @@ impl Jellyfin {
             return;
         }
         (self.home.loading, self.home.asked) = (true, Some(Instant::now()));
-        let views: Vec<View> = self.views.iter().filter(|v| v.kind != ViewKind::Home).cloned().collect();
         self.ask(
             move |api| {
-                // A row that fails is only left out; Home fails if all do.
-                let mut rows = Vec::new();
+                // A part that fails is only left out; Home fails if all do.
                 let mut failed = None;
-                let mut add = |title: String, kind, r: Result<Vec<Item>, Error>| match r {
-                    Ok(items) => rows.push(Shelf { title, kind, items }),
+                let mut featured = Vec::new();
+                match api.featured(FEATURED) {
+                    Ok(l) => featured = l.items.into_iter().filter(|i| i.has_backdrop()).collect(),
                     Err(e) => {
-                        log::info!("jellyfin: Home, {title}: {}", explain(&e));
+                        log::info!("jellyfin: Home, featured: {}", explain(&e));
                         failed = Some(e);
                     }
-                };
-                add("Continue watching".into(), ShelfKind::Resume, api.resume(SHELF).map(|i| i.items));
-                add("Next up".into(), ShelfKind::NextUp, api.next_up_unstarted(SHELF).map(|i| i.items));
-                for v in &views {
-                    add(format!("Recently added in {}", v.name), ShelfKind::Latest, api.latest(v, SHELF));
                 }
+                // Left in the middle first (films too), then what comes
+                // next: one card a show.
+                let mut up: Vec<Item> = Vec::new();
+                for r in [api.resume(NEXT_UP), api.next_up_unstarted(NEXT_UP)] {
+                    match r {
+                        Ok(l) => {
+                            for i in l.items {
+                                if i.series_id.is_empty() || !up.iter().any(|u| u.series_id == i.series_id) {
+                                    up.push(i);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            log::info!("jellyfin: Home, Next up: {}", explain(&e));
+                            failed = Some(e);
+                        }
+                    }
+                }
+                up.truncate(NEXT_UP);
+                let rows = vec![
+                    Shelf { title: String::new(), kind: ShelfKind::Featured, items: featured },
+                    Shelf { title: "Continue watching".into(), kind: ShelfKind::NextUp, items: up },
+                ];
                 match failed {
-                    Some(e) if rows.is_empty() => Err(e),
+                    Some(e) if rows.iter().all(|r| r.items.is_empty()) => Err(e),
                     _ => Ok(rows),
                 }
             },
@@ -1162,12 +1342,13 @@ impl Jellyfin {
     fn home_open(&mut self, row: usize, col: usize) {
         let Some(s) = self.home.rows.get(row) else { return };
         let Some(item) = s.items.get(col).cloned() else { return };
+        // Watch as on the system's Home: a film plays, a show opens.
         match s.kind {
-            ShelfKind::Resume | ShelfKind::NextUp => {
+            ShelfKind::Featured if item.kind != Kind::Movie => self.open(item, String::new()),
+            ShelfKind::Featured | ShelfKind::NextUp => {
                 let at = item.resume_ms();
                 self.play(item, at);
             }
-            ShelfKind::Latest => self.open(item, String::new()),
         }
     }
 
@@ -1205,7 +1386,7 @@ impl Jellyfin {
             })
             .collect();
         sections.push(NavEntry { label: SEARCH.into(), icon: icons.get_search() });
-        sections.push(NavEntry { label: ACCOUNT.into(), icon: icons.get_info() });
+        sections.push(NavEntry { label: ACCOUNT.into(), icon: icons.get_accessibility() });
         ui.set_sections(ModelRc::new(VecModel::from(sections)));
     }
 
@@ -1866,6 +2047,20 @@ impl Jellyfin {
                 Next::Failed => rows.push((row("Play", "", "Couldn't ask the server what's next: OK to try again", "restart"), Act::RetryTarget)),
                 Next::Nothing => {}
             }
+        } else if p.item.kind == Kind::BoxSet {
+            // A collection plays the film in progress, else the first not
+            // seen, in its order.
+            let films = || p.children.iter().filter(|c| c.kind == Kind::Movie);
+            let next = films().find(|c| c.resume_ms() > 0).or_else(|| films().find(|c| !c.played()));
+            if let Some(f) = next {
+                let at = f.resume_ms();
+                let (label, d) = match (at, f.runtime_ms()) {
+                    (0, _) => ("Play", f.name.clone()),
+                    (_, Some(t)) => ("Resume", format!("{} · {} left", f.name, minutes(t.saturating_sub(at)))),
+                    (_, None) => ("Resume", f.name.clone()),
+                };
+                rows.push((row(label, "", &d, "play"), Act::Play(f.clone(), at)));
+            }
         }
         if matches!(p.item.kind, Kind::Movie | Kind::Episode) {
             rows.push(match p.item.played() {
@@ -1914,9 +2109,14 @@ impl Jellyfin {
         };
         if place == Place::Library && self.on_home() {
             let home: Vec<usize> = self.home.rows.iter().map(|r| r.items.len()).collect();
-            return Counts { place, items: home.len(), home, ..Default::default() };
+            let home_loop = self.home.rows.first().is_some_and(|r| r.kind == ShelfKind::Featured);
+            return Counts { place, items: home.len(), home, home_loop, ..Default::default() };
         }
-        Counts { place, items, rail: self.rail(), held: self.held, home: Vec::new() }
+        let buttons = match place {
+            Place::Page => self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count(),
+            _ => 0,
+        };
+        Counts { place, items, rail: self.rail(), held: self.held, buttons, ..Default::default() }
     }
 
     // --------------------------------------------------------- effects ----
@@ -2015,7 +2215,7 @@ impl Jellyfin {
     fn open(&mut self, item: Item, series: String) {
         let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet);
         let show = item.kind == Kind::Series;
-        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading });
+        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading, shelf_scroll: 0.0 });
         self.nav.push();
         self.scroll = 0.0;
         if loading {
@@ -2510,8 +2710,119 @@ impl Jellyfin {
 
     // ------------------------------------------------------------ view ----
 
-    /// The poster of an open page, asked for at its size there; the grid's
-    /// until it is here.
+    /// The page in front: its pictures, its buttons, and its shelf
+    /// scrolled to keep the focused card in view.
+    fn sync_page(&mut self, ui: &JellyfinWindow) {
+        // Without a backdrop of its own, a season or an episode shows its
+        // show's; and the same for a poster.
+        let backdrop = self.pages.iter().rev().find_map(|p| p.item.backdrop_id().map(String::from));
+        let backdrop = backdrop.and_then(|id| self.page_backdrop(&id));
+        ui.set_has_backdrop(backdrop.is_some());
+        ui.set_backdrop(backdrop.unwrap_or_default());
+        let poster = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
+        let poster = poster.and_then(|i| self.page_poster(&i));
+        ui.set_has_poster(poster.is_some());
+        ui.set_poster(poster.unwrap_or_default());
+
+        let icons = ui.global::<Icons>();
+        let rows = self.page_rows();
+        let buttons: Vec<PageButton> = rows
+            .iter()
+            .filter(|(_, a)| !matches!(a, Act::Child(_)))
+            .map(|(r, _)| PageButton {
+                label: r.label.as_str().into(),
+                icon: match r.icon {
+                    "play" => icons.get_play(),
+                    "restart" => icons.get_restart(),
+                    "check" => icons.get_check(),
+                    _ => Default::default(),
+                },
+                caption: r.description.as_str().into(),
+            })
+            .collect();
+        let b = buttons.len();
+        update_model(&self.m_buttons, buttons);
+        ui.set_focus_index(self.nav.row as i32);
+
+        let Some(p) = self.pages.last() else { return };
+        let (kind, title) = match p.item.kind {
+            Kind::Series => (1, "Seasons"),
+            Kind::Season => (2, "Episodes"),
+            Kind::BoxSet if p.children.iter().all(|c| c.kind == Kind::Movie) => (1, "Films"),
+            Kind::BoxSet => (1, "In this collection"),
+            _ => (0, ""),
+        };
+        let n = if kind == 0 { 0 } else { p.children.len() };
+        let (pitch, card) = if kind == 2 { (SHELF_EPISODE_PITCH, EPISODE.0 as f32) } else { (SHELF_PITCH, POSTER.0 as f32) };
+        // Scrolled only when the focus would come within a card of an
+        // edge, as far as the shelf goes.
+        let mut scroll = p.shelf_scroll;
+        if let Some(col) = self.nav.row.checked_sub(b).filter(|c| *c < n) {
+            let left = col as f32 * pitch;
+            if left - pitch < scroll {
+                scroll = left - pitch;
+            }
+            if left + card + pitch > scroll + SHELF_VIEW {
+                scroll = left + card + pitch - SHELF_VIEW;
+            }
+        }
+        let end = (n as f32 * pitch - (pitch - card) - SHELF_VIEW).max(0.0);
+        scroll = scroll.clamp(0.0, end);
+        let first = ((scroll / pitch) as usize).saturating_sub(1);
+        let shown: Vec<Item> = p.children.iter().take(n).skip(first).take((SHELF_VIEW / pitch).ceil() as usize + 3).cloned().collect();
+        let show = p.item.clone();
+        if let Some(p) = self.pages.last_mut() {
+            p.shelf_scroll = scroll;
+        }
+        let tiles: Vec<PosterTile> = shown
+            .iter()
+            .map(|c| {
+                let (title, subtitle, picture) = match c.kind {
+                    Kind::Episode => {
+                        let title = match c.index_number {
+                            Some(n) => format!("{n}. {}", c.name),
+                            None => c.name.clone(),
+                        };
+                        let subtitle = match (c.played(), c.resume_ms()) {
+                            (_, at) if at > 0 => c.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))).unwrap_or_default(),
+                            (true, _) => "Watched".to_string(),
+                            _ => c.runtime_ms().map(minutes).unwrap_or_default(),
+                        };
+                        (title, subtitle, self.episode_still(c))
+                    }
+                    Kind::Season => {
+                        let subtitle = match (c.played(), c.unplayed()) {
+                            (true, _) => "Watched".to_string(),
+                            (_, Some(n)) if n > 0 => plural(n, "episode") + " to watch",
+                            _ => String::new(),
+                        };
+                        // A season without a poster shows its show's.
+                        let picture = if c.has_poster() { self.poster(c) } else { self.poster(&show) };
+                        (c.name.clone(), subtitle, picture)
+                    }
+                    _ => {
+                        let subtitle = c.production_year.map(|y| y.to_string()).unwrap_or_default();
+                        (c.name.clone(), subtitle, self.poster(&c.poster_item()))
+                    }
+                };
+                PosterTile {
+                    title: title.into(),
+                    subtitle: subtitle.into(),
+                    has_poster: picture.is_some(),
+                    poster: picture.unwrap_or_default(),
+                    progress: c.progress(),
+                    watched: c.played() && c.kind != Kind::Season,
+                }
+            })
+            .collect();
+        update_model(&self.m_shelf, tiles);
+        update_model(&self.m_rows, Vec::new());
+        ui.set_shelf_kind(kind);
+        ui.set_shelf_title(title.into());
+        ui.set_shelf_first(first as i32);
+        ui.set_shelf_scroll(scroll);
+    }
+
     fn page_poster(&mut self, item: &Item) -> Option<slint::Image> {
         match &self.page_poster {
             Some((id, _, Some(p))) if *id == item.id => return Some(p.clone()),
@@ -2526,6 +2837,7 @@ impl Jellyfin {
                     move |j, r| match (&mut j.page_poster, r) {
                         (Some((id, _, slot)), Ok(Ok(b))) if *id == asked => *slot = Some(slint::Image::from_rgb8(b)),
                         (_, Ok(Err(e))) => log::info!("jellyfin: poster {asked}: {e}"),
+                        (_, Err(e)) => log::info!("jellyfin: poster {asked}: {e}"),
                         _ => {}
                     },
                 );
@@ -2534,14 +2846,111 @@ impl Jellyfin {
         self.poster(item)
     }
 
+    /// The backdrop of item `of`, if it is here: it is then the last used.
+    fn backdrop(&mut self, of: &str) -> Option<slint::Image> {
+        let i = self.backdrops.iter().position(|(id, _)| id == of)?;
+        let b = self.backdrops.remove(i)?;
+        let image = b.1.clone();
+        self.backdrops.push_back(b);
+        Some(image)
+    }
+
+    /// The backdrop of item `of`, if it is here; asked for if not, unless
+    /// it is on its way or the server couldn't give it.
+    fn page_backdrop(&mut self, of: &str) -> Option<slint::Image> {
+        if let Some(b) = self.backdrop(of) {
+            return Some(b);
+        }
+        let asked = self.backdrop_asked.as_ref().is_some_and(|(id, epoch)| id == of && *epoch == self.epoch);
+        if asked || self.backdrops_failed.contains(of) {
+            return None;
+        }
+        self.backdrop_asked = Some((of.to_string(), self.epoch));
+        let (id, asked) = (of.to_string(), of.to_string());
+        let size = self.on_screen(BACKDROP);
+        self.ask(
+            move |api| {
+                api.backdrop(&id, size.0, size.1).map(|b| {
+                    decode_picture(&b, size).map(|mut p| {
+                        shade_backdrop(&mut p);
+                        p
+                    })
+                })
+            },
+            move |j, r| {
+                if j.backdrop_asked.as_ref().is_some_and(|(id, _)| *id == asked) {
+                    j.backdrop_asked = None;
+                }
+                match r.map_err(|e| e.to_string()).and_then(|r| r) {
+                    // Kept though the focus moved on meanwhile: it may come
+                    // back.
+                    Ok(b) => j.keep_backdrop(asked, slint::Image::from_rgb8(b)),
+                    Err(e) => {
+                        log::info!("jellyfin: backdrop {asked}: {e}");
+                        j.backdrops_failed.insert(asked);
+                    }
+                }
+            },
+        );
+        None
+    }
+
+    fn keep_backdrop(&mut self, id: String, image: slint::Image) {
+        let bytes = |i: &slint::Image| {
+            let s = i.size();
+            s.width as usize * s.height as usize * 3
+        };
+        self.backdrops.retain(|(i, _)| *i != id);
+        self.backdrops.push_back((id, image));
+        while self.backdrops.len() > 1 && self.backdrops.iter().map(|(_, i)| bytes(i)).sum::<usize>() > BACKDROPS_BYTES {
+            self.backdrops.pop_front();
+        }
+    }
+
     /// The poster of `item` if it is here; asked for if not.
     fn poster(&mut self, item: &Item) -> Option<slint::Image> {
+        self.picture(item, POSTER)
+    }
+
+    /// An episode's own picture, a still, at its size on a season's shelf.
+    fn episode_still(&mut self, item: &Item) -> Option<slint::Image> {
+        self.picture(item, EPISODE)
+    }
+
+    /// The picture of `item` at `size` (2:3 posters, or 16:9 stills) if
+    /// it is here; asked for if not. Posters and stills are kept together.
+    fn picture(&mut self, item: &Item, size: (u32, u32)) -> Option<slint::Image> {
         if !item.has_poster() {
             return None;
         }
-        if let Some(p) = self.posters.get(&item.id) {
+        self.picture_of(&item.id, Pic::Primary, size)
+    }
+
+    /// A Next up card's picture (16:9): an episode's own, else the
+    /// backdrop of the film or of the show.
+    fn card_picture(&mut self, item: &Item) -> Option<slint::Image> {
+        if item.kind == Kind::Episode && item.has_poster() {
+            return self.picture(item, CARD);
+        }
+        let id = item.backdrop_id()?.to_string();
+        self.picture_of(&id, Pic::Backdrop, CARD)
+    }
+
+    /// Picture `pic` of item `id` at `size`, if it is here; asked for if
+    /// not.
+    fn picture_of(&mut self, id: &str, pic: Pic, size: (u32, u32)) -> Option<slint::Image> {
+        let key = match pic {
+            Pic::Primary if size == POSTER => id.to_string(),
+            Pic::Primary => format!("{id}@{}x{}", size.0, size.1),
+            Pic::Backdrop => format!("{id}#backdrop@{}x{}", size.0, size.1),
+            Pic::Logo => format!("{id}#logo"),
+        };
+        if self.posters_failed.contains(&key) {
+            return None;
+        }
+        if let Some(p) = self.posters.get(&key) {
             let p = p.clone();
-            if let Some(i) = self.poster_order.iter().position(|x| *x == item.id) {
+            if let Some(i) = self.poster_order.iter().position(|x| *x == key) {
                 if let Some(id) = self.poster_order.remove(i) {
                     self.poster_order.push_back(id);
                 }
@@ -2552,7 +2961,7 @@ impl Jellyfin {
             return None;
         }
         let api = self.api()?;
-        let size = self.on_screen(POSTER);
+        let size = self.on_screen(size);
         let queue = self.queue.get_or_insert_with(|| {
             let q: PosterQueue = Default::default();
             for _ in 0..POSTER_WORKERS {
@@ -2565,13 +2974,13 @@ impl Jellyfin {
         {
             let mut g = queue.0.lock().unwrap();
             if g.len() >= POSTERS_QUEUED {
-                forgotten.push(g.remove(0).id);
+                forgotten.push(g.remove(0).key);
             }
-            g.push(PosterJob { epoch: self.epoch, api, id: item.id.clone(), size });
+            g.push(PosterJob { epoch: self.epoch, api, id: id.to_string(), pic, key: key.clone(), size });
             queue.1.notify_one();
         }
-        self.posters.insert(item.id.clone(), None);
-        self.poster_order.push_back(item.id.clone());
+        self.posters.insert(key.clone(), None);
+        self.poster_order.push_back(key);
         if self.poster_order.len() > POSTERS_KEPT {
             forgotten.extend(self.poster_order.pop_front());
         }
@@ -2582,54 +2991,139 @@ impl Jellyfin {
         None
     }
 
-    /// Home's rows near the screen: their names, and their cards placed
-    /// (each row scrolled to the card it is on); the focused card's index.
-    fn home_cards(&mut self, top: f32) -> (Vec<HomeHead>, Vec<HomeCard>, i32) {
-        let n = self.home.rows.len();
-        let row = self.nav.home_row.min(n.saturating_sub(1));
-        let scroll = self.scroll_to(row, n, HOME_ROW, top);
-        let (mut heads, mut cards, mut focus) = (Vec::new(), Vec::new(), -1);
-        let shown: Vec<(usize, String, Vec<Item>)> = self
-            .home
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(r, _)| {
-                let y = *r as f32 * HOME_ROW - scroll;
-                y > -HOME_ROW && y < 1080.0 - top
-            })
-            .map(|(r, s)| (r, s.title.clone(), s.items.clone()))
-            .collect();
-        for (r, title, items) in shown {
-            let y = 24.0 + r as f32 * HOME_ROW;
-            heads.push(HomeHead { title: title.into(), y });
-            let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
-            let first = col.saturating_sub(COLUMNS - 1);
-            for (c, i) in items.iter().enumerate().skip(first).take(COLUMNS + 1) {
-                let poster = self.poster(&i.poster_item());
-                let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
-                    (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => (i.series_name.clone(), format!("S{s} · E{e}")),
-                    (Kind::Series, _, _) => (i.name.clone(), i.unplayed().filter(|n| *n > 0).map(|n| plural(n, "new episode")).unwrap_or_default()),
-                    _ => (i.name.clone(), i.production_year.map(|y| y.to_string()).unwrap_or_default()),
-                };
-                if r == row && c == col && self.nav.in_content {
-                    focus = cards.len() as i32;
+    /// Home's featured titles, if it has some.
+    fn featured(&self) -> Option<&Shelf> {
+        self.home.rows.first().filter(|r| r.kind == ShelfKind::Featured)
+    }
+
+    /// The featured title shown: Watch's, or the one whose turn it is.
+    fn featured_shown(&self) -> Option<(usize, usize)> {
+        let n = self.featured()?.items.len();
+        Some((self.nav.home_cols.first().copied().unwrap_or(0).min(n.saturating_sub(1)), n))
+    }
+
+    /// Next up's cards, placed (the row slid to keep the focused one in
+    /// view); the focused card's index, and whether Watch has the focus.
+    fn home_cards(&mut self) -> (Vec<HomeHead>, Vec<HomeCard>, i32, bool) {
+        self.scroll = 0.0;
+        let row = self.nav.home_row.min(self.home.rows.len().saturating_sub(1));
+        let on_watch = self.nav.in_content && row == 0 && self.featured().is_some();
+        let Some(r) = self.home.rows.iter().position(|s| s.kind == ShelfKind::NextUp) else {
+            return (Vec::new(), Vec::new(), -1, on_watch);
+        };
+        let items = self.home.rows[r].items.clone();
+        let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
+        // The focus moves right until the third card, then the row.
+        let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
+        let mut cards = Vec::new();
+        for (c, i) in items.iter().enumerate() {
+            let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { None };
+            let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
+            let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
+                (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
+                    let at = format!("S{s} · E{e}");
+                    (i.series_name.clone(), left.map(|l| format!("{at} · {l}")).unwrap_or(at))
                 }
-                cards.push(HomeCard {
-                    tile: PosterTile {
-                        title: name.into(),
-                        subtitle: sub.into(),
-                        has_poster: poster.is_some(),
-                        poster: poster.unwrap_or_default(),
-                        progress: i.progress(),
-                        watched: i.played(),
-                    },
-                    x: 24.0 + (c - first) as f32 * 278.0,
-                    y: y + HOME_HEADING,
-                });
+                _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
+            };
+            cards.push(HomeCard {
+                tile: PosterTile {
+                    title: name.into(),
+                    subtitle: sub.into(),
+                    has_poster: picture.is_some(),
+                    poster: picture.unwrap_or_default(),
+                    progress: i.progress(),
+                    watched: false,
+                },
+                x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
+                y: 0.0,
+            });
+        }
+        let focus = if self.nav.in_content && row == r { col as i32 } else { -1 };
+        (vec![HomeHead { title: self.home.rows[r].title.clone().into(), y: 0.0 }], cards, focus, on_watch)
+    }
+
+    /// The next featured title, every `FEATURED_EVERY`, while Home is on
+    /// screen and Watch hasn't the focus: OK must play what is seen.
+    fn featured_turn(&mut self) {
+        let on_home = self.visible && self.over.is_empty() && self.place() == Place::Library && self.on_home();
+        let Some((i, n)) = self.featured_shown() else { return };
+        if !on_home || n < 2 || (self.nav.in_content && self.nav.home_row == 0) {
+            return;
+        }
+        self.nav.home_cols.resize(self.home.rows.len(), 0);
+        self.nav.home_cols[0] = (i + 1) % n;
+    }
+
+    /// Home's top: the focused card's title, what it is, its overview and,
+    /// once the focus rests on it, its backdrop.
+    fn home_hero(&mut self, ui: &JellyfinWindow) {
+        if !self.featured_timer.running() {
+            self.featured_timer.start(slint::TimerMode::Repeated, FEATURED_EVERY, || with(|j| j.featured_turn()));
+        }
+        let shown = self.featured_shown();
+        ui.set_featured_count(shown.map_or(0, |(_, n)| n as i32));
+        ui.set_featured_index(shown.map_or(0, |(i, _)| i as i32));
+        let item = shown.and_then(|(i, _)| self.featured().map(|f| f.items[i].clone()));
+        ui.set_has_featured(item.is_some());
+        let Some(i) = item else {
+            ui.set_heading("".into());
+            ui.set_info("".into());
+            ui.set_overview("".into());
+            ui.set_has_hero_logo(false);
+            ui.set_has_backdrop(false);
+            return;
+        };
+        let logo = if i.has_logo() { self.picture_of(&i.id, Pic::Logo, HERO_LOGO) } else { None };
+        ui.set_has_hero_logo(logo.is_some());
+        ui.set_hero_logo(logo.unwrap_or_default());
+        let (title, mut info) = match i.kind {
+            Kind::Episode if !i.series_name.is_empty() => {
+                let mut d = vec![full_name(&i)];
+                d.extend(i.runtime_ms().map(minutes));
+                (i.series_name.clone(), d.join(" · "))
+            }
+            _ => (i.name.clone(), details(&i)),
+        };
+        if let (at, Some(t)) = (i.resume_ms(), i.runtime_ms()) {
+            if at > 0 {
+                info = format!("{info} · {} left", minutes(t.saturating_sub(at)));
             }
         }
-        (heads, cards, focus)
+        ui.set_heading(title.into());
+        ui.set_info(info.into());
+        ui.set_overview(i.overview.clone().into());
+
+        let want = i.backdrop_id().map(String::from);
+        if want != self.backdrop_wanted {
+            self.backdrop_wanted = want.clone();
+            self.backdrop_rest.stop();
+            match want {
+                // Shown lately: at once.
+                Some(id) if self.backdrops.iter().any(|(b, _)| *b == id) => {}
+                Some(id) => self.backdrop_rest.start(slint::TimerMode::SingleShot, BACKDROP_REST, move || {
+                    with(|j| {
+                        if j.backdrop_wanted.as_deref() == Some(id.as_str()) && j.place() == Place::Library && j.on_home() {
+                            j.page_backdrop(&id);
+                        }
+                    })
+                }),
+                None => self.backdrop_shown = None,
+            }
+        }
+        // The last one stays until the next is here: no flash of black.
+        if let Some(b) = self.backdrop_wanted.clone().and_then(|w| self.backdrop(&w)) {
+            self.backdrop_shown = Some(b);
+            // Once it is here, the next title's: its turn shows it at once.
+            if let Some((at, n)) = shown.filter(|(_, n)| *n > 1) {
+                let next = self.featured().map(|f| f.items[(at + 1) % n].id.clone());
+                if let Some(next) = next.filter(|_| self.backdrop_asked.is_none()) {
+                    self.page_backdrop(&next);
+                }
+            }
+        }
+        ui.set_has_backdrop(self.backdrop_shown.is_some());
+        ui.set_backdrop(self.backdrop_shown.clone().unwrap_or_default());
     }
 
     /// Scroll so that row `row` of `n`, `pitch` high, shows with a little
@@ -2805,26 +3299,30 @@ impl Jellyfin {
         }
 
         if place == Place::Page {
-            // A season without a poster shows its show's.
-            let item = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
-            let poster = item.and_then(|i| self.page_poster(&i));
-            ui.set_has_poster(poster.is_some());
-            ui.set_poster(poster.unwrap_or_default());
+            self.sync_page(&ui);
+            return;
         }
+        update_model(&self.m_buttons, Vec::new());
+        update_model(&self.m_shelf, Vec::new());
 
         if home {
-            let (heads, tiles, focus) = self.home_cards(top);
+            let (heads, tiles, focus, on_watch) = self.home_cards();
             update_model(&self.m_heads, heads);
             update_model(&self.m_home, tiles);
             ui.set_focus_index(focus);
+            ui.set_on_watch(on_watch);
             ui.set_scroll(self.scroll);
+            self.home_hero(&ui);
             return;
         }
         if grid {
-            let n = self.libraries[section].items.len();
             let item = self.nav.item;
-            let scroll = self.scroll_to(item / COLUMNS, n.div_ceil(COLUMNS), POSTER_ROW, top);
-            let first = ((scroll / POSTER_ROW) as usize).saturating_sub(1) * COLUMNS;
+            // At the top (the tabs and the bar showing) until the focus is
+            // past the first row; then the focused row at one height.
+            let row = item / COLUMNS;
+            let scroll = if !self.nav.in_content || self.nav.on_bar || row == 0 { 0.0 } else { GRID_TOP + row as f32 * POSTER_ROW - GRID_FOCUS_Y };
+            self.scroll = scroll;
+            let first = (((scroll - GRID_TOP).max(0.0) / POSTER_ROW) as usize).saturating_sub(1) * COLUMNS;
             let shown: Vec<Item> = self.libraries[section].items.iter().skip(first).take(5 * COLUMNS).cloned().collect();
             // Asked for last, loaded first: the top of the screen.
             let mut tiles: Vec<PosterTile> = shown

@@ -53,12 +53,17 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             let eps = episodes("Severance");
             let shelf = |title: &str, kind, items: Vec<Item>| crate::Shelf { title: title.into(), kind, items };
             j.home.rows = vec![
-                shelf("Continue watching", crate::ShelfKind::Resume, vec![films[1].clone(), eps[1].clone()]),
-                shelf("Next up", crate::ShelfKind::NextUp, vec![eps[3].clone()]),
-                shelf("Recently added in Films", crate::ShelfKind::Latest, films.iter().rev().take(8).cloned().collect()),
-                shelf("Recently added in Shows", crate::ShelfKind::Latest, shows()),
+                // The last added with a backdrop, films and shows.
+                shelf(
+                    "",
+                    crate::ShelfKind::Featured,
+                    shows().into_iter().chain(films.iter().rev().cloned()).filter(|i| i.has_backdrop()).take(crate::FEATURED).collect(),
+                ),
+                shelf("Continue watching", crate::ShelfKind::NextUp, vec![films[1].clone(), eps[1].clone(), eps[3].clone()]),
             ];
             (j.home.loaded, j.home.loading) = (true, false);
+            // The featured title's backdrop, as if it had loaded.
+            j.backdrop_shown = Some(backdrop());
         }
         // What a search for "e" found, films and shows together.
         "search-demo" => {
@@ -67,6 +72,23 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.searches += 1;
             let i = j.nav.search();
             j.libraries[i] = library(found);
+        }
+        // A collection's page, its films loaded.
+        "saga-demo" => {
+            let saga = item(serde_json::json!({
+                "Id": "c001",
+                "Name": "The Dune Collection",
+                "Type": "BoxSet",
+                "Overview": "The made-up server's collection: every film of the saga, in the order they came out.",
+                "ImageTags": {"Primary": "t"},
+                "BackdropImageTags": ["b"],
+            }));
+            j.open(saga, String::new());
+            if let Some(p) = j.pages.last_mut() {
+                p.loading = false;
+                p.children = films().into_iter().take(9).collect();
+            }
+            pictures(j);
         }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
@@ -82,7 +104,10 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 let e = episodes(&show).remove(1);
                 p.next = crate::Next::Known(crate::Target { item: e, again: false });
             }
+            pictures(j);
         }
+        // The page in front's pictures are here.
+        "pictures-demo" => pictures(j),
         // An episode played to the end: the next one, counted down.
         "next-demo" => {
             let mut next = episodes("Severance").remove(3);
@@ -145,6 +170,7 @@ fn films() -> Vec<Item> {
                 "OfficialRating": "PG-13",
                 "Overview": "A film from the made-up server, with an overview long enough to wrap over the three lines the page gives it, as real ones do.",
                 "ImageTags": if n % 4 == 3 { serde_json::Value::Null } else { serde_json::json!({"Primary": "t"}) },
+                "BackdropImageTags": if n % 2 == 0 { serde_json::json!(["b"]) } else { serde_json::json!([]) },
                 "UserData": {
                     "PlaybackPositionTicks": if n == 1 { HOUR } else { 0 },
                     "Played": n == 2,
@@ -166,6 +192,7 @@ fn shows() -> Vec<Item> {
                 "ProductionYear": 2018 + n as u32,
                 "Overview": "A show from the made-up server.",
                 "ImageTags": {"Primary": "t"},
+                "BackdropImageTags": ["b"],
                 "UserData": {"UnplayedItemCount": n * 3},
             }))
         })
@@ -197,11 +224,59 @@ fn episodes(series: &str) -> Vec<Item> {
                 "SeriesId": "5e",
                 "IndexNumber": n,
                 "ParentIndexNumber": 2,
+                "ImageTags": {"Primary": "t"},
                 "RunTimeTicks": HOUR / 2,
                 "UserData": {"Played": n == 1, "PlaybackPositionTicks": if n == 2 { HOUR / 6 } else { 0 }},
             }))
         })
         .collect()
+}
+
+/// The pictures of the page in front, as if the server had sent them: its
+/// backdrop, and its seasons', episodes' or films' pictures.
+fn pictures(j: &mut Jellyfin) {
+    let Some(p) = j.pages.last() else { return };
+    let children = p.children.clone();
+    if let Some(id) = j.pages.iter().rev().find_map(|p| p.item.backdrop_id().map(String::from)) {
+        j.keep_backdrop(id, backdrop());
+    }
+    for (n, c) in children.iter().enumerate() {
+        if c.kind == crate::api::Kind::Episode {
+            let (w, h) = crate::EPISODE;
+            j.posters.insert(format!("{}@{w}x{h}", c.id), Some(still_at(w, h, n)));
+        } else {
+            j.posters.insert(c.id.clone(), Some(poster(n)));
+        }
+    }
+}
+
+/// A backdrop: a wide landscape of colour, shaded as the app shades one.
+fn backdrop() -> slint::Image {
+    let (w, h) = crate::BACKDROP;
+    let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
+        // A warm sky over a dark dune.
+        let dune = y > 0.55 + 0.12 * (x * 6.0).sin() * (1.0 - x);
+        *p = if dune {
+            Rgb8Pixel { r: (120.0 + 60.0 * x) as u8, g: (70.0 + 30.0 * x) as u8, b: 40 }
+        } else {
+            Rgb8Pixel { r: (230.0 - 60.0 * y) as u8, g: (150.0 - 40.0 * y + 40.0 * x) as u8, b: (90.0 + 90.0 * x) as u8 }
+        };
+    }
+    crate::shade_backdrop(&mut b);
+    slint::Image::from_rgb8(b)
+}
+
+/// An episode's still at `w` x `h`, its own shade.
+fn still_at(w: u32, h: u32, n: usize) -> slint::Image {
+    let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    let k = (n % 4) as f32 * 30.0;
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
+        *p = Rgb8Pixel { r: (30.0 + 60.0 * x + k) as u8, g: (60.0 + 50.0 * (1.0 - y)) as u8, b: (90.0 + 80.0 * y) as u8 };
+    }
+    slint::Image::from_rgb8(b)
 }
 
 /// An episode's still: a 16:9 gradient.

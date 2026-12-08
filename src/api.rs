@@ -12,6 +12,10 @@ const TICKS_PER_MS: u64 = 10_000;
 /// The largest answer taken: a page of items is far below it.
 const MAX_JSON: u64 = 8 << 20;
 const MAX_IMAGE: u64 = 8 << 20;
+/// The pictures named with each title. Thumb isn't used, but without it
+/// Jellyfin (10.11) leaves out the show's backdrop of an episode
+/// (`ParentBackdropItemId`): Home's episodes would have none.
+const IMAGES: &str = "Primary,Backdrop,Thumb";
 /// Items asked for at a time.
 pub const PAGE: usize = 100;
 /// Seasons of a show, episodes of a season: one request, at most this many.
@@ -126,6 +130,11 @@ pub struct Item {
     /// Its full-screen pictures, if it has any.
     #[serde(deserialize_with = "or_default")]
     backdrop_image_tags: Vec<String>,
+    /// Where an episode's or a season's backdrop comes from: its show.
+    #[serde(deserialize_with = "or_default")]
+    parent_backdrop_item_id: String,
+    #[serde(deserialize_with = "or_default")]
+    parent_backdrop_image_tags: Vec<String>,
     /// An episode's show's poster, if it has one.
     series_primary_image_tag: Option<String>,
     #[serde(deserialize_with = "or_default")]
@@ -250,6 +259,18 @@ impl Item {
 
     pub fn has_backdrop(&self) -> bool {
         !self.backdrop_image_tags.is_empty()
+    }
+
+    /// The item whose backdrop stands for this one's: its own, else its
+    /// show's.
+    pub fn backdrop_id(&self) -> Option<&str> {
+        if self.has_backdrop() {
+            Some(&self.id)
+        } else if !self.parent_backdrop_image_tags.is_empty() && !self.parent_backdrop_item_id.is_empty() {
+            Some(&self.parent_backdrop_item_id)
+        } else {
+            None
+        }
     }
 
     pub fn has_logo(&self) -> bool {
@@ -674,7 +695,7 @@ impl Api {
     pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
         self.items(&format!(
             "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&{}\
-             &startIndex={start}&limit={limit}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
+             &startIndex={start}&limit={limit}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
             self.user_id(),
             view.id,
             view.kind.types(),
@@ -699,20 +720,9 @@ impl Api {
     /// Films and episodes left in the middle, last watched first.
     pub fn resume(&self, limit: usize) -> Result<Items, Error> {
         self.items(&format!(
-            "/UserItems/Resume?userId={}&mediaTypes=Video&limit={limit}&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            "/UserItems/Resume?userId={}&mediaTypes=Video&limit={limit}&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
             self.user_id()
         ))
-    }
-
-    /// What was added to `view` last, newest first; a show's new episodes
-    /// as the show.
-    pub fn latest(&self, view: &View, limit: usize) -> Result<Vec<Item>, Error> {
-        let items: Vec<Item> = self.get(&format!(
-            "/Items/Latest?userId={}&parentId={}&limit={limit}&groupItems=true&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
-            self.user_id(),
-            view.id
-        ))?;
-        Ok(items.into_iter().filter(|i| is_id(&i.id)).collect())
     }
 
     /// Films and shows for Home's featured titles: the last added that
@@ -729,7 +739,7 @@ impl Api {
     /// The films of a collection, by release.
     pub fn collection(&self, id: &str) -> Result<Items, Error> {
         self.items(&format!(
-            "/Items?userId={}&parentId={id}&sortBy=PremiereDate,SortName&sortOrder=Ascending&limit={MAX_CHILDREN}&enableImageTypes=Primary&imageTypeLimit=1&fields=Overview",
+            "/Items?userId={}&parentId={id}&sortBy=PremiereDate,SortName&sortOrder=Ascending&limit={MAX_CHILDREN}&enableImageTypes={IMAGES}&imageTypeLimit=1&fields=Overview",
             self.user_id()
         ))
     }
@@ -738,7 +748,7 @@ impl Api {
     pub fn search(&self, term: &str, start: usize) -> Result<Items, Error> {
         self.items(&format!(
             "/Items?userId={}&searchTerm={}&includeItemTypes=Movie,Series&recursive=true\
-             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
+             &startIndex={start}&limit={PAGE}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
             self.user_id(),
             encoded(term)
         ))
@@ -747,14 +757,14 @@ impl Api {
     /// The next episode of each show being watched (Jellyfin's Next up):
     /// the one left in the middle, else the one after the last watched.
     pub fn next_up(&self, limit: usize) -> Result<Items, Error> {
-        self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1", self.user_id()))
+        self.items(&format!("/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1", self.user_id()))
     }
 
     /// Next up for Home's row: without episodes left in the middle, which
     /// Continue watching has.
     pub fn next_up_unstarted(&self, limit: usize) -> Result<Items, Error> {
         self.items(&format!(
-            "/Shows/NextUp?userId={}&limit={limit}&enableResumable=false&fields=Overview,SortName&enableImageTypes=Primary&imageTypeLimit=1",
+            "/Shows/NextUp?userId={}&limit={limit}&enableResumable=false&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
             self.user_id()
         ))
     }
@@ -764,7 +774,7 @@ impl Api {
     /// one show). None when every episode was watched.
     pub fn show_next_up(&self, series: &str) -> Result<Option<Item>, Error> {
         let l = self.items(&format!(
-            "/Shows/NextUp?userId={}&seriesId={series}&limit=1&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1&disableFirstEpisode=false",
+            "/Shows/NextUp?userId={}&seriesId={series}&limit=1&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1&disableFirstEpisode=false",
             self.user_id()
         ))?;
         Ok(l.items.into_iter().next())
@@ -776,7 +786,7 @@ impl Api {
         let played = if unwatched { "&isPlayed=false" } else { "" };
         let l = self.items(&format!(
             "/Items?userId={}&parentId={series}&recursive=true&includeItemTypes=Episode&isMissing=false{played}\
-             &sortBy=ParentIndexNumber,IndexNumber&sortOrder=Ascending&limit=50&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+             &sortBy=ParentIndexNumber,IndexNumber&sortOrder=Ascending&limit=50&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1",
             self.user_id()
         ))?;
         let first = l.items.iter().find(|e| e.parent_index_number != Some(0)).or(l.items.first());
@@ -817,7 +827,7 @@ impl Api {
             return Ok(None);
         }
         let l = self.items(&format!(
-            "/Shows/{series}/Episodes?userId={}&startItemId={episode}&limit=2&isMissing=false&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            "/Shows/{series}/Episodes?userId={}&startItemId={episode}&limit=2&isMissing=false&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1",
             self.user_id()
         ))?;
         Ok(after(&l.items, episode))

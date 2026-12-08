@@ -1,0 +1,426 @@
+// Browsing the server: a bar of tabs across the top (Home, the server's
+// libraries, Search, Account) over what the focused one holds.
+//
+// - Home: as the system's, the films and shows last added take turns
+//   full screen above Watch, and Next up runs along the bottom.
+// - A library or Search: posters across the screen's width, under a sort
+//   button or the search field. The tab bar scrolls away with them and
+//   comes back at the top.
+// - Account: a column of rows.
+//
+// Rust places Home's cards and says how far things are scrolled (main.rs,
+// GRID_* and HOME_*): the geometry here must match.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { Icon, ListRow } from "@tvos/components.slint";
+import { PosterTile, Poster } from "poster.slint";
+
+// A shelf's name on Home, in the shelves' coordinates.
+export struct HomeHead {
+    title: string,
+    y: length,
+}
+
+// A card on Home, in the shelves' coordinates (its shelf scrolled).
+export struct HomeCard {
+    tile: PosterTile,
+    x: length,
+    y: length,
+}
+
+// A tab: white when focused, a soft pill for the one open.
+component Tab {
+    in property <NavEntry> entry;
+    in property <bool> current;
+    in property <bool> focused;
+    in property <bool> with-icon;
+    height: 56px;
+    min-width: min(row.preferred-width, 120px);
+    preferred-width: row.preferred-width;
+    property <length> grow: root.focused ? 3px : 0px;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : root.current ? #FFFFFF2E : transparent;
+        drop-shadow-offset-y: root.focused ? 8px : 0px;
+        drop-shadow-blur: root.focused ? 24px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
+    }
+    row := HorizontalLayout {
+        padding-left: 26px;
+        padding-right: 26px;
+        spacing: 10px;
+        if root.with-icon: Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.entry.icon;
+            size: 24px;
+            color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.entry.label;
+            overflow: elide;
+            color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: root.focused || root.current ? 600 : 500;
+        }
+    }
+}
+
+export component BrowseView {
+    in property <bool> active;
+    in property <image> logo-small;
+    in property <[NavEntry]> sections;
+    in property <int> section;
+    in property <int> kind; // 0 a library, 1 search, 2 account, 3 Home
+    in property <bool> in-content;
+    in property <bool> on-bar;
+    in property <bool> rail;
+    in property <bool> on-rail;
+    in property <int> letter;
+    in property <bool> jumping;
+    in property <string> query;
+    in property <string> sort-text;
+    in property <int> focus-index;
+    in property <int> first;
+    in property <[PosterTile]> tiles;
+    in property <[HomeHead]> home-heads;
+    in property <[HomeCard]> home-cards;
+    in property <[SettingRow]> rows;
+    in property <length> scroll;
+    // Home: the focused title, over its backdrop.
+    in property <string> title;
+    in property <string> info;
+    in property <string> overview;
+    in property <bool> has-backdrop;
+    in property <image> backdrop;
+    // Home's featured titles: which of how many, its logo if it has one,
+    // and Watch focused.
+    in property <bool> has-featured;
+    in property <int> featured-count;
+    in property <int> featured-index;
+    in property <bool> has-hero-logo;
+    in property <image> hero-logo;
+    in property <bool> on-watch;
+    in property <string> empty-text;
+    in property <bool> error;
+    width: 1920px;
+    height: 1080px;
+
+    property <bool> home: root.kind == 3;
+    property <bool> grid: root.kind == 0 || root.kind == 1;
+    property <bool> on-tabs: root.active && !root.in-content;
+    // Grids scroll everything, the tabs too; Home only its shelves.
+    property <length> s: root.scroll;
+    animate s { duration: Theme.row-scroll; easing: Theme.ease; }
+    property <length> lift: root.grid ? root.s : 0px;
+    // Geometry shared with main.rs.
+    property <length> grid-top: 250px;
+    property <length> grid-pitch-x: 272px;
+    property <length> grid-pitch-y: 452px;
+    property <length> watch-y: 560px;
+    property <length> next-up-top: 668px;
+
+    if root.home && root.has-backdrop: Image {
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
+        image-fit: cover;
+    }
+
+    // Home, as the system's: the featured title (one of the last added,
+    // they take turns) above Watch, its logo or name, what it is and a few
+    // lines about it; Next up along the bottom.
+    if root.home && root.has-featured: Rectangle {
+        x: Theme.margin-x;
+        y: 140px;
+        width: 900px;
+        height: root.watch-y - 24px - self.y;
+        VerticalLayout {
+            alignment: end;
+            spacing: 14px;
+            // The logo at its own size (fitted when loaded, main.rs
+            // HERO_LOGO), from the left; else the name.
+            if root.has-hero-logo: HorizontalLayout {
+                alignment: start;
+                padding-bottom: 10px;
+                Image {
+                    source: root.hero-logo;
+                    width: self.source.width * 1phx;
+                    height: self.source.height * 1phx;
+                }
+            }
+            if !root.has-hero-logo: Text {
+                width: 760px;
+                text: root.title;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 2 * 72px;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 64px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.info;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+            // Three lines at most.
+            Rectangle {
+                height: min(overview.preferred-height, 3 * 32px);
+                clip: true;
+                overview := Text {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    vertical-alignment: top;
+                    text: root.overview;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                }
+            }
+        }
+    }
+    if root.home && root.has-featured: watch := Rectangle {
+        property <bool> focused: root.active && root.in-content && root.on-watch;
+        property <length> grow: self.focused ? 3px : 0px;
+        x: Theme.margin-x - self.grow;
+        y: root.watch-y - self.grow;
+        width: 184px + 2 * self.grow;
+        height: 64px + 2 * self.grow;
+        border-radius: self.height / 2;
+        background: self.focused ? Theme.focus : #F3F5F826;
+        drop-shadow-offset-y: self.focused ? 12px : 0px;
+        drop-shadow-blur: self.focused ? 32px : 0px;
+        drop-shadow-color: self.focused ? #00000080 : transparent;
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                filled: true;
+                data: Icons.play;
+                color: watch.focused ? Theme.ground : Theme.text;
+            }
+            Text {
+                text: "Watch";
+                vertical-alignment: center;
+                color: watch.focused ? Theme.ground : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 600;
+            }
+        }
+    }
+    // Which title of how many, right of Watch: the current one is long.
+    if root.home && root.featured-count > 1: HorizontalLayout {
+        x: Theme.margin-x + 184px + 32px;
+        y: root.watch-y + (64px - 6px) / 2;
+        height: 6px;
+        spacing: 8px;
+        for i in root.featured-count: Rectangle {
+            width: i == root.featured-index ? 32px : 12px;
+            border-radius: 3px;
+            background: i == root.featured-index ? Theme.text : #F3F5F859;
+            animate width { duration: Theme.focus-move; easing: Theme.ease; }
+        }
+    }
+    // Next up: 16:9 cards, the row slides to keep the focused one in view.
+    for h in root.home-heads: Text {
+        x: Theme.margin-x;
+        y: root.next-up-top;
+        visible: root.home;
+        text: h.title;
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 28px;
+        font-weight: 600;
+    }
+    for c[i] in root.home-cards: Poster {
+        x: c.x;
+        y: root.next-up-top + 56px;
+        visible: root.home;
+        animate x { duration: Theme.row-scroll; easing: Theme.ease; }
+        picture-width: 352px;
+        picture-height: 198px;
+        tile: c.tile;
+        focused: root.active && root.in-content && root.focus-index == i;
+    }
+
+    // A library's sort, above its posters.
+    if root.kind == 0: sort-bar := Rectangle {
+        property <bool> focused: root.active && root.in-content && root.on-bar;
+        property <length> grow: self.focused ? 3px : 0px;
+        x: Theme.margin-x - self.grow;
+        y: 154px - root.lift - self.grow;
+        height: 60px + 2 * self.grow;
+        width: sort-row.preferred-width + 2 * self.grow;
+        border-radius: self.height / 2;
+        background: self.focused ? Theme.focus : #2A2F37E6;
+        sort-row := HorizontalLayout {
+            x: sort-bar.grow;
+            height: 60px;
+            padding-left: 24px;
+            padding-right: 28px;
+            spacing: 12px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chapters;
+                size: 26px;
+                color: sort-bar.focused ? Theme.ground : Theme.text-2;
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Sort: " + root.sort-text;
+                color: sort-bar.focused ? Theme.ground : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: 600;
+            }
+        }
+    }
+    // Search's field.
+    if root.kind == 1: Rectangle {
+        property <bool> focused: root.active && root.in-content && root.on-bar;
+        x: Theme.margin-x;
+        y: 146px - root.lift;
+        width: 1000px;
+        height: 76px;
+        border-radius: self.height / 2;
+        background: self.focused ? Theme.focus : #2A2F37E6;
+        Icon {
+            x: 28px;
+            y: (parent.height - self.height) / 2;
+            data: Icons.search;
+            size: 30px;
+            color: parent.focused ? Theme.ground : Theme.text-2;
+        }
+        Text {
+            x: 76px;
+            width: parent.width - 104px;
+            height: parent.height;
+            text: root.query != "" ? root.query : "Search films and shows";
+            overflow: elide;
+            vertical-alignment: center;
+            color: parent.focused ? Theme.ground : root.query != "" ? Theme.text : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 28px;
+            font-weight: 500;
+        }
+    }
+    if root.grid: Rectangle {
+        y: 0;
+        width: root.width;
+        height: root.height;
+        clip: true;
+        for t[i] in root.tiles: Poster {
+            property <int> n: root.first + i;
+            x: Theme.margin-x + mod(self.n, 6) * root.grid-pitch-x;
+            y: root.grid-top + floor(self.n / 6) * root.grid-pitch-y - root.s;
+            tile: t;
+            focused: root.active && root.in-content && !root.on-bar && !root.on-rail && root.focus-index == self.n;
+        }
+    }
+    // The letter rail, right of the posters: # then A to Z.
+    if root.grid && root.rail: Rectangle {
+        x: root.width - Theme.margin-x - self.width;
+        y: 180px;
+        width: 48px;
+        height: root.height - self.y - 30px;
+        property <length> pitch: self.height / 27;
+        for c[i] in ["#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]: Rectangle {
+            property <bool> here: root.letter == i;
+            property <bool> focused: self.here && root.active && root.on-rail;
+            x: (parent.width - self.width) / 2;
+            y: i * parent.pitch + (parent.pitch - self.height) / 2;
+            width: 44px;
+            height: min(parent.pitch, 34px);
+            border-radius: self.height / 2;
+            background: self.focused ? Theme.focus : transparent;
+            // Going there: the letter pulses until its titles are loaded.
+            opacity: self.focused && root.jumping && !Theme.reduce-motion ? 0.65 + 0.35 * cos(animation-tick() / 700ms * 360deg) : 1;
+            Text {
+                text: c;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-family: Theme.ui-font;
+                font-size: 21px;
+                font-weight: parent.here ? 700 : 500;
+                color: parent.focused ? Theme.ground : parent.here ? Theme.text : Theme.text-3;
+            }
+        }
+    }
+
+    // Account: a column of rows under the tabs.
+    if root.kind == 2: Rectangle {
+        x: (root.width - 1000px) / 2 - 24px;
+        y: 170px;
+        width: 1048px;
+        height: root.height - self.y;
+        clip: true;
+        for r[i] in root.rows: ListRow {
+            x: 24px;
+            y: 24px + (root.first + i) * 104px;
+            width: 1000px;
+            height: 88px;
+            label: r.label;
+            value: r.value;
+            description: r.description;
+            icon: r.icon;
+            kind: r.kind;
+            tone: r.tone;
+            focused: root.active && root.in-content && root.focus-index == root.first + i;
+        }
+    }
+
+    if root.empty-text != "" && root.kind != 2: Text {
+        x: Theme.margin-x;
+        y: root.home ? root.next-up-top : root.grid-top + 10px - root.lift;
+        width: 1200px;
+        text: root.empty-text;
+        color: root.error ? Theme.danger : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+        wrap: word-wrap;
+    }
+
+    // The tabs, centred across the top; the logo at the left.
+    Image {
+        x: Theme.margin-x;
+        y: 52px - root.lift;
+        width: 52px;
+        height: 52px;
+        source: root.logo-small;
+    }
+    HorizontalLayout {
+        x: Theme.margin-x + 80px;
+        y: 50px - root.lift;
+        width: root.width - 2 * Theme.margin-x - 160px;
+        height: 56px;
+        spacing: 8px;
+        alignment: center;
+        for e[i] in root.sections: Tab {
+            entry: e;
+            // Search and Account, last, with their icon.
+            with-icon: i >= root.sections.length - 2;
+            current: root.section == i;
+            focused: root.on-tabs && root.section == i;
+        }
+    }
+}

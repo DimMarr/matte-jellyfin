@@ -8,8 +8,8 @@ use crate::system::{step, Action};
 pub const SEARCH: &str = "Search";
 pub const ACCOUNT: &str = "Account";
 
-/// Posters per row in the library.
-pub const COLUMNS: usize = 5;
+/// Posters per row in the library, across the screen's width.
+pub const COLUMNS: usize = 6;
 
 /// What is on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +38,12 @@ pub struct Counts {
     pub held: bool,
     /// On Home: the cards of each of its rows shown.
     pub home: Vec<usize>,
+    /// Home's first row is its featured titles (Watch): Left and Right go
+    /// round them, as on the system's Home.
+    pub home_loop: bool,
+    /// On a page: its first `buttons` rows are its buttons, side by side;
+    /// the rest its shelf of seasons, episodes or films, below them.
+    pub buttons: usize,
 }
 
 /// Rows a held key moves at a time: about a screen.
@@ -94,8 +100,12 @@ pub struct Nav {
     pub home_cols: Vec<usize>,
     /// Row focused in the setup list or on the page.
     pub row: usize,
-    /// Rows to come back to, one per page below.
-    rows: Vec<usize>,
+    /// On a page: the button and the shelf's card last focused, so that
+    /// Up and Down go back where they were.
+    pub button: usize,
+    pub card: usize,
+    /// Focus to come back to (row, button, card), one per page below.
+    rows: Vec<(usize, usize, usize)>,
 }
 
 /// On the first library: searching is a choice, not where one starts.
@@ -112,6 +122,8 @@ impl Default for Nav {
             home_row: 0,
             home_cols: Vec::new(),
             row: 0,
+            button: 0,
+            card: 0,
             rows: Vec::new(),
         }
     }
@@ -137,13 +149,49 @@ impl Nav {
 
     /// A page opens over what is on screen, focus on its first row.
     pub fn push(&mut self) {
-        self.rows.push(self.row);
-        self.row = 0;
+        self.rows.push((self.row, self.button, self.card));
+        (self.row, self.button, self.card) = (0, 0, 0);
     }
 
     /// A page closed without Back: the row it was opened from.
     pub fn pop(&mut self) {
-        self.row = self.rows.pop().unwrap_or(0);
+        (self.row, self.button, self.card) = self.rows.pop().unwrap_or_default();
+    }
+
+    /// A page: its buttons in a line, its shelf in a line under them. Left
+    /// from the first button goes back, as Back does.
+    fn page(&mut self, action: Action, c: &Counts) -> Vec<Step> {
+        let (n, b) = (c.items, c.buttons.min(c.items));
+        let on_shelf = self.row >= b;
+        let next = match action {
+            Action::Ok if self.row < n => return vec![Step::Do(Effect::Open(self.row))],
+            Action::Back => {
+                self.pop();
+                return vec![Step::Do(Effect::Parent)];
+            }
+            Action::Left if self.row == 0 && b > 0 => {
+                self.pop();
+                return vec![Step::Do(Effect::Parent)];
+            }
+            Action::Left if self.row > 0 && self.row != b => Some(self.row - 1),
+            Action::Right if self.row + 1 < n && self.row + 1 != b => Some(self.row + 1),
+            Action::Down if !on_shelf && n > b => {
+                self.button = self.row;
+                Some(b + self.card.min(n - b - 1))
+            }
+            Action::Up if on_shelf && b > 0 => {
+                self.card = self.row - b;
+                Some(self.button.min(b - 1))
+            }
+            _ => None,
+        };
+        match next {
+            Some(i) => {
+                self.row = i;
+                vec![Step::Moved]
+            }
+            None => vec![],
+        }
     }
 
     /// Back at the sections (signed in, or out).
@@ -162,10 +210,12 @@ impl Nav {
     fn library(&mut self, action: Action, c: &Counts) -> Vec<Step> {
         let n = c.items;
         let moved = vec![Step::Moved];
+        // The tabs across the top: Left and Right open the next section
+        // at once; Down goes into it. Back goes Home, then leaves.
         if !self.in_content {
             return match action {
-                Action::Up | Action::Down => {
-                    let d = if action == Action::Up { -1 } else { 1 };
+                Action::Left | Action::Right => {
+                    let d = if action == Action::Left { -1 } else { 1 };
                     match step(self.section, self.sections, d) {
                         Some(s) => {
                             self.section = s;
@@ -175,7 +225,7 @@ impl Nav {
                         None => vec![],
                     }
                 }
-                Action::Right | Action::Ok if self.on_search() => {
+                Action::Down | Action::Ok if self.on_search() => {
                     (self.in_content, self.on_bar) = (true, true);
                     // OK goes straight to typing.
                     if action == Action::Ok {
@@ -184,9 +234,13 @@ impl Nav {
                         moved
                     }
                 }
-                Action::Right | Action::Ok if n > 0 => {
+                Action::Down | Action::Ok if n > 0 => {
                     self.in_content = true;
                     moved
+                }
+                Action::Back if self.section != 0 => {
+                    (self.section, self.item) = (0, 0);
+                    vec![Step::Do(Effect::Section(0))]
                 }
                 Action::Back => vec![Step::Exit],
                 _ => vec![],
@@ -196,7 +250,7 @@ impl Nav {
             return match action {
                 Action::Ok if self.on_search() => vec![Step::Do(Effect::Search)],
                 Action::Ok => vec![Step::Do(Effect::Sort)],
-                Action::Back | Action::Left => {
+                Action::Back | Action::Up => {
                     (self.in_content, self.on_bar) = (false, false);
                     moved
                 }
@@ -208,7 +262,7 @@ impl Nav {
             };
         }
         if !c.home.is_empty() {
-            return self.home(action, &c.home);
+            return self.home(action, &c.home, c.home_loop);
         }
         if self.on_rail {
             return match action {
@@ -251,8 +305,13 @@ impl Nav {
             self.item = i - rows * columns;
             return moved;
         }
-        if action == Action::Up && self.section != self.account() && i < columns {
-            self.on_bar = true;
+        // Above the first row: the bar, else the tabs.
+        if action == Action::Up && i < columns {
+            if self.section == self.account() {
+                self.in_content = false;
+            } else {
+                self.on_bar = true;
+            }
             return moved;
         }
         let next = match action {
@@ -260,10 +319,8 @@ impl Nav {
                 self.in_content = false;
                 return moved;
             }
-            Action::Left if i.is_multiple_of(columns) => {
-                self.in_content = false;
-                return moved;
-            }
+            // The screen's edge: nothing further.
+            Action::Left if i.is_multiple_of(columns) => None,
             Action::Ok if i < n => return vec![Step::Do(Effect::Open(i))],
             Action::Left => Some(i - 1),
             Action::Right if i % columns + 1 < columns && i + 1 < n => Some(i + 1),
@@ -283,13 +340,17 @@ impl Nav {
     }
 
     /// Home's rows of cards: Up and Down between rows, each back on the
-    /// card it was left on; Left from the first card to the sections.
-    fn home(&mut self, action: Action, rows: &[usize]) -> Vec<Step> {
+    /// card it was left on; Up from the first to the tabs.
+    fn home(&mut self, action: Action, rows: &[usize], looped: bool) -> Vec<Step> {
         self.home_cols.resize(rows.len(), 0);
         let r = self.home_row.min(rows.len() - 1);
         let col = self.home_cols[r].min(rows[r].saturating_sub(1));
         let moved = vec![Step::Moved];
         match action {
+            Action::Up if r == 0 => {
+                self.in_content = false;
+                moved
+            }
             Action::Up | Action::Down => {
                 let d = if action == Action::Up { -1 } else { 1 };
                 match step(r, rows.len(), d) {
@@ -300,11 +361,16 @@ impl Nav {
                     None => vec![],
                 }
             }
+            Action::Left | Action::Right if r == 0 && looped && rows[0] > 1 => {
+                let d = if action == Action::Left { rows[0] - 1 } else { 1 };
+                self.home_cols[0] = (col + d) % rows[0];
+                moved
+            }
             Action::Left if col > 0 => {
                 self.home_cols[r] = col - 1;
                 moved
             }
-            Action::Left | Action::Back => {
+            Action::Back => {
                 self.in_content = false;
                 moved
             }
@@ -322,7 +388,7 @@ impl Nav {
         self.in_content = false;
         self.on_bar = false;
         self.on_rail = false;
-        self.row = 0;
+        (self.row, self.button, self.card) = (0, 0, 0);
         self.rows.clear();
     }
 
@@ -330,6 +396,9 @@ impl Nav {
     pub fn handle(&mut self, action: Action, c: &Counts) -> Vec<Step> {
         if c.place == Place::Library {
             return self.library(action, c);
+        }
+        if c.place == Place::Page {
+            return self.page(action, c);
         }
         match action {
             Action::Up | Action::Down => {
@@ -344,8 +413,8 @@ impl Nav {
             }
             Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
             Action::Back if c.place == Place::Setup => vec![Step::Exit],
-            Action::Back | Action::Left if matches!(c.place, Place::Page | Place::Over) => {
-                self.row = self.rows.pop().unwrap_or(0);
+            Action::Back | Action::Left if c.place == Place::Over => {
+                self.pop();
                 vec![Step::Do(Effect::Parent)]
             }
             _ => vec![],
@@ -412,32 +481,36 @@ mod tests {
 
     #[test]
     fn library_grid() {
-        let c = at(Place::Library, 12); // rows of 5, 5, 2
+        let c = at(Place::Library, 15); // rows of 6, 6, 3
         let mut j = Nav::with(2);
-        assert_eq!(j.handle(Action::Down, &c), vec![Step::Do(Effect::Section(1))]);
-        j.handle(Action::Right, &c);
+        assert_eq!(j.handle(Action::Right, &c), vec![Step::Do(Effect::Section(1))], "the next tab opens at once");
+        j.handle(Action::Down, &c);
         assert!(j.in_content);
         for _ in 0..9 {
             j.handle(Action::Right, &c);
         }
-        assert_eq!(j.item, 4, "stops at the row's end");
+        assert_eq!(j.item, 5, "stops at the row's end");
         j.handle(Action::Down, &c);
         j.handle(Action::Down, &c);
-        assert_eq!(j.item, 11, "the partial row's last poster");
+        assert_eq!(j.item, 14, "the partial row's last poster");
         assert!(j.handle(Action::Down, &c).is_empty());
-        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(11))]);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(14))]);
         j.handle(Action::Left, &c);
-        assert_eq!(j.item, 10);
         j.handle(Action::Left, &c);
-        assert!(!j.in_content, "left of the first column: the sections");
-        assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
+        assert_eq!(j.item, 12);
+        assert!(j.handle(Action::Left, &c).is_empty(), "the screen's edge");
+        assert!(j.in_content);
+        j.handle(Action::Back, &c);
+        assert!(!j.in_content, "Back: the tabs");
+        assert_eq!(j.handle(Action::Back, &c), vec![Step::Do(Effect::Section(0))], "then Home");
+        assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit], "then out");
     }
 
     #[test]
     fn the_search_bar_is_above_the_results() {
         let (none, some) = (at(Place::Library, 0), at(Place::Library, 7));
         let mut j = Nav { section: 1, ..Nav::with(2) };
-        assert_eq!(j.handle(Action::Down, &none), vec![Step::Do(Effect::Section(2))], "Search is after the libraries");
+        assert_eq!(j.handle(Action::Right, &none), vec![Step::Do(Effect::Section(2))], "Search is after the libraries");
         assert_eq!(j.handle(Action::Ok, &none), vec![Step::Do(Effect::Search)]);
         j.clamp(&none);
         assert!(j.in_content && j.on_bar, "nothing found yet: still on the bar");
@@ -445,7 +518,7 @@ mod tests {
         j.handle(Action::Down, &some);
         assert!(!j.on_bar);
         j.handle(Action::Down, &some);
-        assert_eq!(j.item, 5);
+        assert_eq!(j.item, 6);
         j.handle(Action::Up, &some);
         j.handle(Action::Up, &some);
         assert!(j.on_bar, "above the first row");
@@ -491,16 +564,16 @@ mod tests {
         let mut j = Nav { in_content: true, ..Nav::with(2) };
         j.handle(Action::Right, &c);
         assert!(!j.on_rail, "not from the first column");
-        for _ in 0..3 {
+        for _ in 0..4 {
             j.handle(Action::Right, &c);
         }
-        assert_eq!(j.item, 4);
+        assert_eq!(j.item, 5);
         j.handle(Action::Right, &c);
         assert_eq!((j.on_rail, j.letter), (true, 3), "on the focused poster's letter");
         j.handle(Action::Down, &c);
         assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Jump(4))]);
         j.handle(Action::Left, &c);
-        assert!(!j.on_rail && j.item == 4, "back where it was");
+        assert!(!j.on_rail && j.item == 5, "back where it was");
         // Sorted otherwise: no rail.
         let none = at(Place::Library, 40);
         assert!(j.handle(Action::Right, &none).is_empty());
@@ -513,9 +586,9 @@ mod tests {
         j.handle(Action::Down, &held);
         assert_eq!(j.item, 1 + HELD_ROWS * COLUMNS);
         j.handle(Action::Down, &held);
-        assert_eq!(j.item, 21, "the last row, same column");
+        assert_eq!(j.item, 19, "the last row, same column");
         j.handle(Action::Up, &held);
-        assert_eq!(j.item, 11);
+        assert_eq!(j.item, 7);
     }
 
     #[test]
@@ -534,7 +607,21 @@ mod tests {
         for _ in 0..3 {
             j.handle(Action::Left, &c);
         }
-        assert!(!j.in_content, "left of the first card: the sections");
+        assert!(j.in_content && j.home_cols[0] == 0, "the screen's edge");
+        j.handle(Action::Up, &c);
+        assert!(!j.in_content, "up from the first row: the tabs");
+    }
+
+    #[test]
+    fn home_goes_round_its_featured_titles() {
+        let c = Counts { home: vec![3, 5], home_loop: true, ..at(Place::Library, 2) };
+        let mut j = Nav { in_content: true, ..Nav::with(2) };
+        j.handle(Action::Left, &c);
+        assert_eq!(j.home_cols[0], 2, "Left on the first: the last");
+        j.handle(Action::Right, &c);
+        assert_eq!(j.home_cols[0], 0, "Right on the last: the first");
+        j.handle(Action::Down, &c);
+        assert!(j.handle(Action::Left, &c).is_empty(), "Next up doesn't go round");
     }
 
     #[test]
@@ -544,8 +631,10 @@ mod tests {
         assert!(j.handle(Action::Right, &c).is_empty());
         j.handle(Action::Down, &c);
         assert_eq!(j.item, 1);
-        j.handle(Action::Left, &c);
-        assert!(!j.in_content);
+        assert!(j.handle(Action::Left, &c).is_empty());
+        j.handle(Action::Up, &c);
+        j.handle(Action::Up, &c);
+        assert!(!j.in_content, "up from the first row: the tabs");
     }
 
     #[test]
@@ -553,8 +642,8 @@ mod tests {
         let c = at(Place::Page, 4);
         let mut j = Nav { item: 7, in_content: true, ..Nav::with(2) };
         j.push();
-        j.handle(Action::Down, &c);
-        j.handle(Action::Down, &c);
+        j.handle(Action::Right, &c);
+        j.handle(Action::Right, &c);
         j.push(); // a season of the show
         assert_eq!(j.row, 0);
         j.clamp(&at(Place::Page, 0)); // loading
@@ -565,11 +654,38 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_a_line_of_buttons_over_a_shelf() {
+        // Play and Mark as watched, then three seasons.
+        let c = Counts { place: Place::Page, items: 5, buttons: 2, ..Default::default() };
+        let mut j = Nav::with(2);
+        j.push();
+        assert!(j.handle(Action::Up, &c).is_empty());
+        j.handle(Action::Right, &c);
+        assert_eq!(j.row, 1);
+        assert!(j.handle(Action::Right, &c).is_empty(), "the buttons end there");
+        j.handle(Action::Down, &c);
+        assert_eq!(j.row, 2, "the shelf's first card");
+        assert!(j.handle(Action::Left, &c).is_empty(), "the shelf's start stays");
+        j.handle(Action::Right, &c);
+        j.handle(Action::Right, &c);
+        assert_eq!(j.row, 4);
+        assert!(j.handle(Action::Right, &c).is_empty());
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 1, "back on the button it left");
+        j.handle(Action::Down, &c);
+        assert_eq!(j.row, 4, "back on the card it left");
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(4))]);
+        j.handle(Action::Up, &c);
+        j.handle(Action::Left, &c);
+        assert_eq!(j.handle(Action::Left, &c), vec![Step::Do(Effect::Parent)]);
+    }
+
+    #[test]
     fn an_empty_library_keeps_focus_on_the_sections() {
         let c = at(Place::Library, 0);
         let mut j = Nav { in_content: true, item: 3, ..Nav::with(2) };
         j.clamp(&c);
         assert!(!j.in_content);
-        assert!(j.handle(Action::Right, &c).is_empty());
+        assert!(j.handle(Action::Down, &c).is_empty());
     }
 }
