@@ -52,6 +52,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             let films = films();
             let eps = episodes("Severance");
             let shelf = |title: &str, kind, items: Vec<Item>| crate::Shelf { title: title.into(), kind, items };
+            let resumed = films[1].clone();
             j.home.rows = vec![
                 // The last added with a backdrop, films and shows.
                 shelf(
@@ -59,9 +60,19 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                     crate::ShelfKind::Featured,
                     shows().into_iter().chain(films.iter().rev().cloned()).filter(|i| i.has_backdrop()).take(crate::FEATURED).collect(),
                 ),
-                shelf("Continue watching", crate::ShelfKind::NextUp, vec![films[1].clone(), eps[1].clone(), eps[3].clone()]),
+                shelf("Continue watching", crate::ShelfKind::NextUp, vec![resumed.clone(), eps[1].clone(), eps[3].clone()]),
             ];
             (j.home.loaded, j.home.loading) = (true, false);
+            // Continue watching's pictures (16:9): an episode's still, a
+            // film's backdrop, as the server would send them.
+            let (w, h) = crate::CARD;
+            for (n, i) in [&resumed, &eps[1], &eps[3]].into_iter().enumerate() {
+                let key = match i.kind {
+                    crate::api::Kind::Episode => format!("{}@{w}x{h}", i.id),
+                    _ => format!("{}#backdrop@{w}x{h}", i.id),
+                };
+                j.posters.insert(key, Some(still_at(w, h, n)));
+            }
             // The featured title's backdrop, as if it had loaded.
             j.backdrop_shown = Some(backdrop());
         }
@@ -170,7 +181,7 @@ fn films() -> Vec<Item> {
                 "OfficialRating": "PG-13",
                 "Overview": "A film from the made-up server, with an overview long enough to wrap over the three lines the page gives it, as real ones do.",
                 "ImageTags": if n % 4 == 3 { serde_json::Value::Null } else { serde_json::json!({"Primary": "t"}) },
-                "BackdropImageTags": if n % 2 == 0 { serde_json::json!(["b"]) } else { serde_json::json!([]) },
+                "BackdropImageTags": if n % 2 == 0 || n == 1 { serde_json::json!(["b"]) } else { serde_json::json!([]) },
                 "UserData": {
                     "PlaybackPositionTicks": if n == 1 { HOUR } else { 0 },
                     "Played": n == 2,

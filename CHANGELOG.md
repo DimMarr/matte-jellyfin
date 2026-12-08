@@ -6,6 +6,26 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A new look, after the Apple TV app's. The sections are tabs across the
+  top; libraries and search are wide grids of posters, six across.
+- Home is as TV OS's own: the films and shows last added (eight at most)
+  take turns full screen above Watch, with their backdrop and logo, and
+  one row, *Continue watching*, has what was left in the middle (films
+  and episodes) then the next episode of each show. Home fits on one
+  screen.
+- A title's page shows its backdrop full screen, its buttons side by
+  side, and its seasons, episodes or films on a shelf below: buttons and
+  rows no longer overlap.
+
+### Fixed
+
+- An episode's backdrop is its show's (Jellyfin 10.11 left it out).
+- Backdrops and posters that were on their way when the app came back,
+  or that failed once, load again instead of staying blank.
+- Backdrops shown lately come back at once, without being fetched again.
+
 ## [0.4.1] - 2026-12-08
 
 ### Added
