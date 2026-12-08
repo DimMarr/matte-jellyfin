@@ -116,8 +116,16 @@ pub struct Item {
     /// The season an episode is of.
     #[serde(deserialize_with = "or_default")]
     pub season_id: String,
+    /// Asked for only where shown (`fields=Genres`).
+    #[serde(deserialize_with = "or_default")]
+    pub genres: Vec<String>,
+    /// A show's seasons (`fields=ChildCount`).
+    pub child_count: Option<u32>,
     #[serde(deserialize_with = "or_default")]
     image_tags: ImageTags,
+    /// Its full-screen pictures, if it has any.
+    #[serde(deserialize_with = "or_default")]
+    backdrop_image_tags: Vec<String>,
     /// An episode's show's poster, if it has one.
     series_primary_image_tag: Option<String>,
     #[serde(deserialize_with = "or_default")]
@@ -128,6 +136,8 @@ pub struct Item {
 #[serde(rename_all = "PascalCase", default)]
 struct ImageTags {
     primary: Option<String>,
+    /// The title as a picture, transparent around it.
+    logo: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -236,6 +246,14 @@ fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d
 impl Item {
     pub fn has_poster(&self) -> bool {
         self.image_tags.primary.is_some()
+    }
+
+    pub fn has_backdrop(&self) -> bool {
+        !self.backdrop_image_tags.is_empty()
+    }
+
+    pub fn has_logo(&self) -> bool {
+        self.image_tags.logo.is_some()
     }
 
     /// What stands for it as a poster: an episode's is its show's (its own
@@ -697,6 +715,17 @@ impl Api {
         Ok(items.into_iter().filter(|i| is_id(&i.id)).collect())
     }
 
+    /// Films and shows for Home's featured titles: the last added that
+    /// weren't watched and have a backdrop, newest first.
+    pub fn featured(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes=Movie,Series&recursive=true&isPlayed=false&imageTypes=Backdrop\
+             &sortBy=DateCreated,SortName&sortOrder=Descending&limit={limit}&collapseBoxSetItems=false\
+             &fields=Overview,Genres,ChildCount&enableImageTypes=Primary,Backdrop,Logo&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     /// The films of a collection, by release.
     pub fn collection(&self, id: &str) -> Result<Items, Error> {
         self.items(&format!(
@@ -812,6 +841,19 @@ impl Api {
     /// The poster, about `width` pixels wide.
     pub fn poster(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
         let url = format!("{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90", self.url);
+        self.http.get(&url, &self.headers(), MAX_IMAGE)
+    }
+
+    /// The first backdrop, cropped to fill `width` x `height`.
+    pub fn backdrop(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Backdrop/0?fillWidth={width}&fillHeight={height}&quality=85", self.url);
+        self.http.get(&url, &self.headers(), MAX_IMAGE)
+    }
+
+    /// The logo, at most `width` pixels wide, as a PNG (it keeps its
+    /// transparency).
+    pub fn logo(&self, id: &str, width: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Logo?maxWidth={width}&format=Png", self.url);
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 

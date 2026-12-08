@@ -11,6 +11,7 @@
 
 mod api;
 mod demo;
+mod featured;
 mod nav;
 mod next_up;
 // TV OS's own (examples/hello-sandboxed), copied unchanged: kept in its
@@ -844,9 +845,10 @@ impl Jellyfin {
         match e {
             Event::Open(uri) => {
                 self.launched();
-                // A card of Home's Next up row: play that episode.
+                // A card of Home's Next up row, or Watch on a featured
+                // title: play it, or open the show.
                 if let Some(id) = uri.as_deref().and_then(next_up::item_of) {
-                    self.play_id(id.to_string());
+                    self.open_id(id.to_string());
                 }
             }
             // The sandbox doesn't say whether a key is held: one step each.
@@ -950,7 +952,7 @@ impl Jellyfin {
             _ => {
                 self.load_views();
                 self.load_section();
-                self.refresh_next_up();
+                self.refresh_home_rows();
             }
         }
     }
@@ -1610,7 +1612,7 @@ impl Jellyfin {
         self.nav = Nav::default();
         self.load_views();
         self.load_section();
-        self.refresh_next_up();
+        self.refresh_home_rows();
     }
 
     /// `missed`: the viewer didn't ask for it, keep it in the
@@ -1621,9 +1623,11 @@ impl Jellyfin {
         self.session.user = None;
         self.save();
         self.nav.reset();
-        // Home's row was this account's.
+        // Home's rows were this account's.
         self.app.unpublish(next_up::CHANNEL);
         next_up::forget(self.app.local_storage());
+        self.app.unpublish(featured::CHANNEL);
+        featured::forget(self.app.local_storage());
         if missed {
             self.app.notify(why, Tone::Info);
         } else {
@@ -2135,7 +2139,7 @@ impl Jellyfin {
             self.load_children_at(i);
         }
         self.load_targets();
-        self.refresh_next_up();
+        self.refresh_home_rows();
     }
 
     /// What the first button of each show open plays.
@@ -2285,7 +2289,7 @@ impl Jellyfin {
             // heard where it stopped.
             slint::Timer::single_shot(NEXT_UP_AFTER_PLAYBACK, || {
                 with(|j| {
-                    j.refresh_next_up();
+                    j.refresh_home_rows();
                     j.load_home();
                 })
             });
@@ -2402,18 +2406,44 @@ impl Jellyfin {
     }
 
     /// Play item `id` from where it was left (a card on Home).
-    fn play_id(&mut self, id: String) {
+    /// What a Home URI names: a film or an episode plays from where it was
+    /// left, a show (a featured title) opens on its page.
+    fn open_id(&mut self, id: String) {
         if self.session.user.is_none() {
             return self.app.flash("Sign in to Jellyfin to play it", Tone::Info);
         }
         self.ask(
             move |api| api.item(&id),
             |j, r| match r {
+                Ok(item) if matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet) => j.open(item, String::new()),
                 Ok(item) => {
                     let at = item.resume_ms();
                     j.play(item, at);
                 }
                 Err(e) => j.app.flash(explain(&e), Tone::Warning),
+            },
+        );
+    }
+
+    /// What Jellyfin has on Home: Next up and the featured titles.
+    fn refresh_home_rows(&mut self) {
+        self.refresh_next_up();
+        self.refresh_featured();
+    }
+
+    /// Fetch the featured titles and put them on Home (none takes them off).
+    fn refresh_featured(&mut self) {
+        if self.session.user.is_none() {
+            return;
+        }
+        let store = self.app.local_storage().clone();
+        self.ask(
+            move |api| featured::fetch(&api, &store),
+            |j, r| match r {
+                Ok(titles) if titles.is_empty() => j.app.unpublish(featured::CHANNEL),
+                Ok(titles) => j.app.publish(featured::row(&titles)),
+                // Home keeps the titles it had.
+                Err(e) => log::warn!("jellyfin: featured titles: {}", explain(&e)),
             },
         );
     }
