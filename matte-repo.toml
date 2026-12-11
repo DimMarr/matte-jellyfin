@@ -1,6 +1,6 @@
 # This repository as a Matte app repository (Matte's
 # docs/apps/repository.md): in the App Store, Repositories > Add, type
-# DimMarr/tvos-jellyfin. Matte's own repository lists Jellyfin too.
+# DimMarr/matte-jellyfin. Matte's own repository lists Jellyfin too.
 #
 # Format 2 (Matte decisions 0035 and 0036): Jellyfin is a sandboxed app,
 # an OCI artifact on ghcr.io (the App Store installs its `latest` tag),
@@ -10,17 +10,17 @@
 format = 2
 name = "Jellyfin for Matte"
 description = "The Jellyfin app, from its own repository."
-homepage = "https://github.com/DimMarr/tvos-jellyfin"
+homepage = "https://github.com/DimMarr/matte-jellyfin"
 
 [[apps]]
 id = "dev.dimmarr.jellyfin"
-oci = "ghcr.io/dimmarr/tvos-jellyfin"
+oci = "ghcr.io/dimmarr/matte-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"
 description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
 color = "#6B4FC8"
 mono = "Je"
-icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
+icon = "https://raw.githubusercontent.com/DimMarr/matte-jellyfin/main/jellyfin-tile.png"
 categories = ["video"]
 # The key the release workflow signs with (cosign.pub; its private half is
 # the COSIGN_PRIVATE_KEY secret). To rotate: add the new key next to this

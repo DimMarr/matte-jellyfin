@@ -39,7 +39,7 @@ To run it inside Matte on a PC, see *Run it on a PC* in the README.
    (`tools/version.sh` checks they agree; each release must be higher than
    the last, as a box refuses a downgrade), commit `chore(release): vX.Y.Z`.
 3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the static
-   payload, pushes it to `ghcr.io/dimmarr/tvos-jellyfin`, signs it with the
+   payload, pushes it to `ghcr.io/dimmarr/matte-jellyfin`, signs it with the
    `COSIGN_PRIVATE_KEY` secret and tags it `latest`. That is all: the App
    Store installs what `latest` is, so boxes see the update.
 

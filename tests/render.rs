@@ -16,11 +16,11 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
     // Never signed in before.
     let data = dir.join(format!("data-{name}"));
     let _ = std::fs::remove_dir_all(&data);
-    let run = Command::new(env!("CARGO_BIN_EXE_tvos-jellyfin"))
+    let run = Command::new(env!("CARGO_BIN_EXE_matte-jellyfin"))
         .args(["--headless", "--data", &data.to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .output()
-        .expect("run tvos-jellyfin");
+        .expect("run matte-jellyfin");
     assert!(run.status.success());
     (out, String::from_utf8_lossy(&run.stderr).into_owned())
 }

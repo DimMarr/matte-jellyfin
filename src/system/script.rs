@@ -132,7 +132,7 @@ pub fn args() -> Option<(Vec<String>, PathBuf)> {
         }
     }
     headless.then(|| {
-        let data = data.map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("tvos-jellyfin"));
+        let data = data.map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("matte-jellyfin"));
         (script.split_whitespace().map(String::from).collect(), data)
     })
 }

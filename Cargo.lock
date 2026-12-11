@@ -2311,6 +2311,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-jellyfin"
+version = "0.4.2"
+dependencies = [
+ "fontique",
+ "image",
+ "log",
+ "matte-app-build",
+ "matte-http",
+ "matte-sdk",
+ "matte-storage",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+]
+
+[[package]]
 name = "matte-sdk"
 version = "0.2.0"
 source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
@@ -4140,23 +4157,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
-]
-
-[[package]]
-name = "tvos-jellyfin"
-version = "0.4.2"
-dependencies = [
- "fontique",
- "image",
- "log",
- "matte-app-build",
- "matte-http",
- "matte-sdk",
- "matte-storage",
- "png",
- "serde",
- "serde_json",
- "slint",
 ]
 
 [[package]]

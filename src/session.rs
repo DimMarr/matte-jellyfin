@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn saved_privately_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-session-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-jellyfin-session-{}", std::process::id()));
         let store = private_store(&LocalStorage::new(dir.join("local-storage")));
         let mut s = Session::load(&store);
         assert_eq!((s.device_id.len(), &s.server), (32, &None));
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_session_from_before_local_storage_is_kept() {
-        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-migrate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-jellyfin-migrate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = private_store(&LocalStorage::new(dir.join("local-storage")));
         std::fs::write(dir.join(OLD_FILE), r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();

@@ -43,7 +43,7 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          REPO=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tvos-jellyfin
+          REPO=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/matte-jellyfin
           VERSION=${GITHUB_REF_NAME#v}
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -82,7 +82,7 @@ jobs:
             echo
             echo "### Install"
             echo
-            echo "From Matte: **App Store** > Jellyfin > Install. It runs sandboxed, from \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tvos-jellyfin:$version\`."
+            echo "From Matte: **App Store** > Jellyfin > Install. It runs sandboxed, from \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/matte-jellyfin:$version\`."
           } >> notes.md
       - name: Publish the release
         env:

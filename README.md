@@ -6,8 +6,8 @@
 
 **Your own Jellyfin server's films and shows on a [Matte](https://github.com/RichardDorian/tvos) box, played with the system's player.**
 
-[![CI](https://github.com/DimMarr/tvos-jellyfin/actions/workflows/ci.yml/badge.svg)](https://github.com/DimMarr/tvos-jellyfin/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/DimMarr/tvos-jellyfin)](https://github.com/DimMarr/tvos-jellyfin/releases/latest)
+[![CI](https://github.com/DimMarr/matte-jellyfin/actions/workflows/ci.yml/badge.svg)](https://github.com/DimMarr/matte-jellyfin/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/DimMarr/matte-jellyfin)](https://github.com/DimMarr/matte-jellyfin/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Platform: Matte x86-64](https://img.shields.io/badge/platform-Matte%20x86--64-6B4FC8)
 
@@ -29,8 +29,8 @@ chapters.
 On the box: open **App Store** on Home, pick **Jellyfin**, then **Install**.
 Jellyfin is in Matte's own repository; on a box whose App Store doesn't
 list it yet, add this repository in **App Store > Repositories**: type
-`DimMarr/tvos-jellyfin`. The App Store installs the latest release
-(`ghcr.io/dimmarr/tvos-jellyfin:latest`), checks its signature and puts it
+`DimMarr/matte-jellyfin`. The App Store installs the latest release
+(`ghcr.io/dimmarr/matte-jellyfin:latest`), checks its signature and puts it
 on Home; it says when an update is out. **Remove** in the same place
 uninstalls it.
 
@@ -42,7 +42,7 @@ the box checks the signature at every install and every launch.
 By hand, from a shell on the box:
 
 ```sh
-matte-appctl install ghcr.io/dimmarr/tvos-jellyfin:latest --repo matte-repo.toml
+matte-appctl install ghcr.io/dimmarr/matte-jellyfin:latest --repo matte-repo.toml
 ```
 
 Moving from a version before 0.4 (an installed app, not sandboxed): your
@@ -149,7 +149,7 @@ tools/payload.sh
 mkdir -p payload && tar --zstd -xf payload.tar.zst -C payload
 matte-appctl keygen dev-key
 matte-appctl pack manifest.json payload out/jellyfin --tag 0.0.1 \
-  --key dev-key/key.pem --reference ghcr.io/dimmarr/tvos-jellyfin --banner jellyfin-tile.png
+  --key dev-key/key.pem --reference ghcr.io/dimmarr/matte-jellyfin --banner jellyfin-tile.png
 ```
 
 Then, on the image: `matte-appctl install oci:<dir>/jellyfin:0.0.1 --repo <repo.toml>`

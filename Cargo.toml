@@ -1,11 +1,11 @@
 [package]
-name = "tvos-jellyfin"
+name = "matte-jellyfin"
 description = "Jellyfin for TV OS: a Jellyfin server's films and shows, played with the system player"
 version = "0.4.2"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/DimMarr/tvos-jellyfin"
+repository = "https://github.com/DimMarr/matte-jellyfin"
 readme = "README.md"
 keywords = ["jellyfin", "matte", "media", "tv"]
 categories = ["multimedia::video"]

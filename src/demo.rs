@@ -1,5 +1,5 @@
 //! A made-up server for headless screenshots and tests
-//! (`tvos-jellyfin --headless --script "server-demo ... shot:x.png"`): the
+//! (`matte-jellyfin --headless --script "server-demo ... shot:x.png"`): the
 //! steps the SDK hands over (`App::on_script_step`). Never a real server:
 //! headless runs make no request (`Jellyfin::ask`).
 
