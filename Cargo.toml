@@ -7,7 +7,7 @@ rust-version = "1.96"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/DimMarr/tvos-jellyfin"
 readme = "README.md"
-keywords = ["jellyfin", "tvos", "media", "tv"]
+keywords = ["jellyfin", "matte", "media", "tv"]
 categories = ["multimedia::video"]
 publish = false
 
@@ -15,9 +15,9 @@ publish = false
 # TV OS's crates, at the commit of TV OS this release is built against:
 # the sandboxed app system (decisions 0035 to 0040), on upstream's
 # main. Bump the four together.
-tvos-sdk = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
-tvos-http = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
-tvos-storage = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
+matte-sdk = { git = "https://github.com/RichardDorian/tvos", rev = "405640820acc0ab622e4faf71805699f2f92825e" }
+matte-http = { git = "https://github.com/RichardDorian/tvos", rev = "405640820acc0ab622e4faf71805699f2f92825e" }
+matte-storage = { git = "https://github.com/RichardDorian/tvos", rev = "405640820acc0ab622e4faf71805699f2f92825e" }
 # The UI draws with Slint's software renderer into the shell's buffers
 # (src/platform.rs): the same version as TV OS.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
@@ -34,7 +34,7 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 
 [build-dependencies]
-tvos-app-build = { git = "https://github.com/RichardDorian/tvos", rev = "4517e01da724247b681bea8c8dd52e7daaee1be4" }
+matte-app-build = { git = "https://github.com/RichardDorian/tvos", rev = "405640820acc0ab622e4faf71805699f2f92825e" }
 
 [dev-dependencies]
 png = "0.18"

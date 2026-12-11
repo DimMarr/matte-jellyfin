@@ -2,14 +2,14 @@
 
 <img src="ui/jellyfin.png" alt="" width="96">
 
-# Jellyfin for TV OS
+# Jellyfin for Matte
 
-**Your own Jellyfin server's films and shows on a [TV OS](https://github.com/RichardDorian/tvos) box, played with the system's player.**
+**Your own Jellyfin server's films and shows on a [Matte](https://github.com/RichardDorian/tvos) box, played with the system's player.**
 
 [![CI](https://github.com/DimMarr/tvos-jellyfin/actions/workflows/ci.yml/badge.svg)](https://github.com/DimMarr/tvos-jellyfin/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/DimMarr/tvos-jellyfin)](https://github.com/DimMarr/tvos-jellyfin/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Platform: TV OS x86-64](https://img.shields.io/badge/platform-TV%20OS%20x86--64-6B4FC8)
+![Platform: Matte x86-64](https://img.shields.io/badge/platform-Matte%20x86--64-6B4FC8)
 
 [Install](#install) · [Features](#features) · [Build](#build-it) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -17,7 +17,7 @@
 
 </div>
 
-TV OS ships small: Files and Settings. Everything else is an app you
+Matte ships small: Files and Settings. Everything else is an app you
 choose to install, and this is the one for [Jellyfin](https://jellyfin.org).
 Sign in once with the remote (or with your phone), browse your films and
 shows, and press OK: the system player takes it from there, at the film's
@@ -27,7 +27,7 @@ chapters.
 ## Install
 
 On the box: open **App Store** on Home, pick **Jellyfin**, then **Install**.
-Jellyfin is in TV OS's own repository; on a box whose App Store doesn't
+Jellyfin is in Matte's own repository; on a box whose App Store doesn't
 list it yet, add this repository in **App Store > Repositories**: type
 `DimMarr/tvos-jellyfin`. The App Store installs the latest release
 (`ghcr.io/dimmarr/tvos-jellyfin:latest`), checks its signature and puts it
@@ -42,7 +42,7 @@ the box checks the signature at every install and every launch.
 By hand, from a shell on the box:
 
 ```sh
-tvos-appctl install ghcr.io/dimmarr/tvos-jellyfin:latest --repo tvos-repo.toml
+matte-appctl install ghcr.io/dimmarr/tvos-jellyfin:latest --repo matte-repo.toml
 ```
 
 Moving from a version before 0.4 (an installed app, not sandboxed): your
@@ -116,15 +116,15 @@ Plain HTTP is allowed only to a server on your home network, and the
 sign-in page says *Not encrypted* when it is.
 
 **Not yet**: transcoding (what the box can't decode is refused, nothing is
-converted on the server), Live TV, music, photos. TV OS's sandbox doesn't
+converted on the server), Live TV, music, photos. Matte's sandbox doesn't
 offer these yet, so the app doesn't either: subtitle files next to the
 video, skipping the intro and credits, and following Reduce motion.
 
 ## Build it
 
 You need Rust (see `rust-version` in [Cargo.toml](Cargo.toml)) and zstd.
-The TV OS crates (`tvos-sdk`, `tvos-http`, `tvos-storage`, and
-`tvos-app-build` for the UI) are fetched from the TV OS repository at the
+The Matte crates (`matte-sdk`, `matte-http`, `matte-storage`, and
+`matte-app-build` for the UI) are fetched from the Matte repository at the
 commit `Cargo.toml` pins.
 
 ```sh
@@ -140,21 +140,21 @@ version, permissions and limits), `payload.tar.zst` and its banner,
 
 ### Run it on a PC
 
-On TV OS's QEMU image (a TV OS checkout next to this one; its
+On Matte's QEMU image (a Matte checkout next to this one; its
 `tools/qemu-apps.py` shows how to boot it with a folder on a disk), packed
 and signed with a development key:
 
 ```sh
 tools/payload.sh
 mkdir -p payload && tar --zstd -xf payload.tar.zst -C payload
-tvos-appctl keygen dev-key
-tvos-appctl pack manifest.json payload out/jellyfin --tag 0.0.1 \
+matte-appctl keygen dev-key
+matte-appctl pack manifest.json payload out/jellyfin --tag 0.0.1 \
   --key dev-key/key.pem --reference ghcr.io/dimmarr/tvos-jellyfin --banner jellyfin-tile.png
 ```
 
-Then, on the image: `tvos-appctl install oci:<dir>/jellyfin:0.0.1 --repo <repo.toml>`
+Then, on the image: `matte-appctl install oci:<dir>/jellyfin:0.0.1 --repo <repo.toml>`
 (a repository file with `dev-key/key.pub`), open it from Home, and read
-`tvos-appctl logs dev.dimmarr.jellyfin`.
+`matte-appctl logs dev.dimmarr.jellyfin`.
 
 Or on its own, headless, with the made-up server:
 
@@ -165,20 +165,20 @@ cargo run -- --headless --data /tmp/jf --script "library-demo right ok shot:/tmp
 ## How it works
 
 The app runs sandboxed: its own process in a container, reaching the system
-only through TV OS's Varlink APIs (the UI, the player, Home's rows, toasts),
+only through Matte's Varlink APIs (the UI, the player, Home's rows, toasts),
 and drawing its UI with Slint into buffers the shell maps
-([TV OS apps](https://github.com/RichardDorian/tvos/tree/main/docs/apps)).
-`src/platform.rs` is TV OS's own, unchanged; `src/system/` is the app's
+([Matte apps](https://github.com/RichardDorian/tvos/tree/main/docs/apps)).
+`src/platform.rs` is Matte's own, unchanged; `src/system/` is the app's
 handle on the system, and runs it headless for tests and screenshots.
 `src/nav.rs` moves the focus, `src/api.rs` talks to the server,
 `src/session.rs` keeps the servers and tokens, and `src/next_up.rs`
 publishes Home's row. Every request runs on a worker thread. The design
 choices (direct play only, where the token goes, when HTTP is allowed) are
-in TV OS's [decision 0024](https://github.com/RichardDorian/tvos/blob/main/docs/decisions/0024-jellyfin.md).
+in Matte's [decision 0024](https://github.com/RichardDorian/tvos/blob/main/docs/decisions/0024-jellyfin.md).
 
 ## License
 
-[GPL-3.0-or-later](LICENSE), like TV OS.
+[GPL-3.0-or-later](LICENSE), like Matte.
 
 The logo and tile are adapted from the Jellyfin logo by the Jellyfin
 project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)

@@ -4,8 +4,8 @@
 //! go into URLs), missing fields. Calls block: the app makes them on
 //! worker threads.
 
+use matte_http::{Client, Error, Headers};
 use serde::{Deserialize, Serialize};
-use tvos_http::{Client, Error, Headers};
 
 /// Jellyfin counts time in 100 ns ticks.
 const TICKS_PER_MS: u64 = 10_000;
@@ -528,7 +528,7 @@ impl Api {
 
     pub fn headers(&self) -> Headers {
         let mut v =
-            format!("MediaBrowser Client=\"TV OS\", Device=\"TV OS\", DeviceId=\"{}\", Version=\"{}\"", quoted(&self.device_id), env!("CARGO_PKG_VERSION"));
+            format!("MediaBrowser Client=\"Matte\", Device=\"Matte\", DeviceId=\"{}\", Version=\"{}\"", quoted(&self.device_id), env!("CARGO_PKG_VERSION"));
         if let Some(u) = &self.user {
             v.push_str(&format!(", Token=\"{}\"", quoted(&u.token)));
         }

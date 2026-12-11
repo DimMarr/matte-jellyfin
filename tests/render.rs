@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
-const GROUND: [u8; 3] = [0x0B, 0x0D, 0x10];
+const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 
 /// Run `script` and shoot the screen: the picture and what the app logged
 /// (what it asked the shell for).

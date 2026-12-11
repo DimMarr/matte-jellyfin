@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the payload of the app's OCI artifact (TV OS's
+# Build the payload of the app's OCI artifact (Matte's
 # docs/apps/oci-publishing.md): the container's / holds only
 # app/bin/tvos-jellyfin, built static (no libc, no library in the
 # container). Writes payload.tar.zst; manifest.json is the artifact's

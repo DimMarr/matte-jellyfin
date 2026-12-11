@@ -13,14 +13,14 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: Shown in TV OS under Settings > Apps > Jellyfin.
+      description: Shown in Matte under Settings > Apps > Jellyfin.
       placeholder: 0.1.0
     validations:
       required: true
   - type: input
-    id: tvos-version
+    id: matte-version
     attributes:
-      label: TV OS version or commit
+      label: Matte version or commit
     validations:
       required: true
   - type: input
@@ -32,5 +32,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: The lines starting with `jellyfin:` from a development image's log (`just hw-logs` in TV OS). Remove addresses you don't want to share.
+      description: The lines starting with `jellyfin:` from a development image's log (`just hw-logs` in Matte). Remove addresses you don't want to share.
       render: text

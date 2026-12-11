@@ -1,14 +1,14 @@
-# This repository as a TV OS app repository (TV OS's
+# This repository as a Matte app repository (Matte's
 # docs/apps/repository.md): in the App Store, Repositories > Add, type
-# DimMarr/tvos-jellyfin. TV OS's own repository lists Jellyfin too.
+# DimMarr/tvos-jellyfin. Matte's own repository lists Jellyfin too.
 #
-# Format 2 (TV OS decisions 0035 and 0036): Jellyfin is a sandboxed app,
+# Format 2 (Matte decisions 0035 and 0036): Jellyfin is a sandboxed app,
 # an OCI artifact on ghcr.io (the App Store installs its `latest` tag),
 # signed with cosign; the box checks every install and every launch with
 # the keys below. Systems older than format 2 refuse this file.
 
 format = 2
-name = "Jellyfin for TV OS"
+name = "Jellyfin for Matte"
 description = "The Jellyfin app, from its own repository."
 homepage = "https://github.com/DimMarr/tvos-jellyfin"
 

@@ -1,4 +1,4 @@
-//! The session in the app's LocalStorage (docs/apps/storage.md in TV OS):
+//! The session in the app's LocalStorage (docs/apps/storage.md in Matte):
 //! kept until the app is removed, written whole or not at all. It holds
 //! the access token, so it has a store of its own in a folder only the app
 //! can open ([`private_store`]): the file is never readable by others, not
@@ -6,10 +6,10 @@
 //! Home reads the Next up stills in it.
 
 use crate::api::{Account, Server, Session};
+use matte_storage::LocalStorage;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use tvos_storage::LocalStorage;
 
 /// The session's key in its store.
 const KEY: &str = "session";

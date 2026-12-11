@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- TV OS is now Matte, and the app follows its new names: the `matte-*`
+  crates, the `@matte` Slint library, the `vnd.matte.*` media types of the
+  release and `matte-repo.toml` for this repository. A Matte box only
+  finds and installs the app under these names; a box still on TV OS
+  keeps the version it has.
+
 ## [0.4.2] - 2026-12-08
 
 ### Changed
