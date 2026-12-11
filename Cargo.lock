@@ -2281,7 +2281,7 @@ dependencies = [
 [[package]]
 name = "matte-api"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
 dependencies = [
  "libc",
  "log",
@@ -2292,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "matte-app-build"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
 dependencies = [
  "slint-build",
 ]
@@ -2300,7 +2300,7 @@ dependencies = [
 [[package]]
 name = "matte-http"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
 dependencies = [
  "aes",
  "cbc",
@@ -2330,7 +2330,7 @@ dependencies = [
 [[package]]
 name = "matte-sdk"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
 dependencies = [
  "libc",
  "log",
@@ -2342,7 +2342,7 @@ dependencies = [
 [[package]]
 name = "matte-storage"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
 dependencies = [
  "libc",
  "log",

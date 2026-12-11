@@ -4,7 +4,7 @@
 
 # Jellyfin for Matte
 
-**Your own Jellyfin server's films and shows on a [Matte](https://github.com/RichardDorian/tvos) box, played with the system's player.**
+**Your own Jellyfin server's films and shows on a [Matte](https://github.com/RichardDorian/Matte) box, played with the system's player.**
 
 [![CI](https://github.com/DimMarr/matte-jellyfin/actions/workflows/ci.yml/badge.svg)](https://github.com/DimMarr/matte-jellyfin/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/DimMarr/matte-jellyfin)](https://github.com/DimMarr/matte-jellyfin/releases/latest)
@@ -167,14 +167,14 @@ cargo run -- --headless --data /tmp/jf --script "library-demo right ok shot:/tmp
 The app runs sandboxed: its own process in a container, reaching the system
 only through Matte's Varlink APIs (the UI, the player, Home's rows, toasts),
 and drawing its UI with Slint into buffers the shell maps
-([Matte apps](https://github.com/RichardDorian/tvos/tree/main/docs/apps)).
+([Matte apps](https://github.com/RichardDorian/Matte/tree/main/docs/apps)).
 `src/platform.rs` is Matte's own, unchanged; `src/system/` is the app's
 handle on the system, and runs it headless for tests and screenshots.
 `src/nav.rs` moves the focus, `src/api.rs` talks to the server,
 `src/session.rs` keeps the servers and tokens, and `src/next_up.rs`
 publishes Home's row. Every request runs on a worker thread. The design
 choices (direct play only, where the token goes, when HTTP is allowed) are
-in Matte's [decision 0024](https://github.com/RichardDorian/tvos/blob/main/docs/decisions/0024-jellyfin.md).
+in Matte's [decision 0024](https://github.com/RichardDorian/Matte/blob/main/docs/decisions/0024-jellyfin.md).
 
 ## License
 
