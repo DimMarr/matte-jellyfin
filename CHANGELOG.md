@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-11
+
 ### Changed
 
 - TV OS is now Matte, and the app follows its new names: the `matte-*`
@@ -181,7 +183,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.3.1...v0.4.0
