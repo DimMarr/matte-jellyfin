@@ -39,9 +39,11 @@ To run it inside Matte on a PC, see *Run it on a PC* in the README.
    (`tools/version.sh` checks they agree; each release must be higher than
    the last, as a box refuses a downgrade), commit `chore(release): vX.Y.Z`.
 3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the static
-   payload, pushes it to `ghcr.io/dimmarr/matte-jellyfin`, signs it with the
-   `COSIGN_PRIVATE_KEY` secret and tags it `latest`. That is all: the App
-   Store installs what `latest` is, so boxes see the update.
+   payload for x86_64 and aarch64, pushes each to
+   `ghcr.io/dimmarr/matte-jellyfin` (`X.Y.Z-<arch>`), signs each with the
+   `COSIGN_PRIVATE_KEY` secret, and pushes an OCI index of both as `X.Y.Z`
+   and `latest`. That is all: the App Store installs what `latest` is,
+   picking its box's architecture, so boxes see the update.
 
 ## Updating the Matte SDK
 

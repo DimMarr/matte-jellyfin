@@ -129,13 +129,15 @@ commit `Cargo.toml` pins.
 
 ```sh
 cargo test                  # unit tests, and screens rendered headless
-tools/payload.sh            # payload.tar.zst: the static program, the container's /
+tools/payload.sh            # payload-<arch>.tar.zst: the static program, the container's /
 tools/screenshots.sh        # docs/screenshots/, from a made-up server
 ```
 
-The app is an OCI artifact: [manifest.json](manifest.json) (its id,
-version, permissions and limits), `payload.tar.zst` and its banner,
-`jellyfin-tile.png`. A `vX.Y.Z` tag pushes, signs and publishes it
+The app is an OCI artifact per architecture (x86_64 and aarch64):
+[manifest.json](manifest.json) (its id, version, permissions and limits;
+`payload.sh` sets its `arch`), `payload-<arch>.tar.zst` and its banner,
+`jellyfin-tile.png`. An OCI index lists both, so one tag serves every box.
+A `vX.Y.Z` tag pushes, signs and publishes them
 ([release.yml](.github/workflows/release.yml)).
 
 ### Run it on a PC

@@ -1,8 +1,10 @@
 # On a tag vX.Y.Z: check that Cargo.toml and manifest.json say X.Y.Z, build
-# the static payload, push the app to ghcr.io as an OCI artifact (Matte's
-# docs/apps/oci-publishing.md), sign it by digest with cosign, and tag it
-# latest: what Matte's App Store installs. Then a GitHub release whose notes
-# are the tag's section of CHANGELOG.md.
+# the static payload for x86_64 and aarch64 (each on its own runner), push
+# each to ghcr.io as an OCI artifact (Matte's docs/apps/oci-publishing.md)
+# tagged X.Y.Z-<arch>, sign each by digest with cosign, then push an OCI
+# index of both, with their platforms, as X.Y.Z and latest: what Matte's
+# App Store installs, picking its box's architecture. Then a GitHub
+# release whose notes are the tag's section of CHANGELOG.md.
 #
 # Secrets: COSIGN_PRIVATE_KEY and COSIGN_PASSWORD, from
 # `cosign generate-key-pair`. The public key (cosign.pub) goes in the
@@ -19,25 +21,52 @@ permissions:
   packages: write
 
 jobs:
-  release:
-    runs-on: ubuntu-24.04
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - name: The tag matches the version
         run: tools/version.sh "$GITHUB_REF_NAME"
-      # Third-party actions in this job, which holds the signing key, are
-      # pinned to a commit, never to a tag or branch that could move.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v3.1.3 # the version Matte's tools/cosign-interop.sh passed with
       - run: sudo apt-get install -y zstd
       - name: Test
         run: cargo test --locked
       - name: Build the payload
-        run: tools/payload.sh
-      - name: Push, sign, tag latest
+        run: tools/payload.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: payload-${{ matrix.arch }}
+          path: |
+            payload-${{ matrix.arch }}.tar.zst
+            manifest-${{ matrix.arch }}.json
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: payload-*
+          merge-multiple: true
+      # Third-party actions in this job, which holds the signing key, are
+      # pinned to a commit, never to a tag or branch that could move.
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.3 # the version Matte's tools/cosign-interop.sh passed with
+      - name: Push and sign each architecture, then the index as latest
         env:
           COSIGN_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
@@ -49,26 +78,49 @@ jobs:
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # GHCR shows the description on the package's page; source
           # links the package to this repository.
-          oras push "$REPO:$VERSION" \
-            --artifact-type application/vnd.matte.app.v1 \
-            --annotation "org.opencontainers.image.title=Jellyfin" \
-            --annotation "org.opencontainers.image.description=Jellyfin client for Matte: browse and play your Jellyfin server's films and shows" \
-            --annotation "org.opencontainers.image.version=$VERSION" \
-            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --annotation "org.opencontainers.image.licenses=GPL-3.0-or-later" \
-            --config manifest.json:application/vnd.matte.app.config.v1+json \
-            payload.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd \
-            jellyfin-tile.png:application/vnd.matte.app.banner.v1+png
-          DIGEST=$(oras resolve "$REPO:$VERSION")
+          annotations='{
+            "org.opencontainers.image.title": "Jellyfin",
+            "org.opencontainers.image.description": "Jellyfin client for Matte: browse and play your Jellyfin server'"'"'s films and shows",
+            "org.opencontainers.image.version": "'"$VERSION"'",
+            "org.opencontainers.image.source": "'"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"'",
+            "org.opencontainers.image.licenses": "GPL-3.0-or-later"
+          }'
+          echo "$annotations" | jq '{"$manifest": .}' > annotations.json
           umask 077
           printf '%s' "$COSIGN_KEY" > cosign.key
-          # All four flags are needed with cosign 3: without
-          # --new-bundle-format=false the box refuses the signature.
-          cosign sign --yes --key cosign.key --tlog-upload=false \
-            --new-bundle-format=false --use-signing-config=false "$REPO@$DIGEST"
+          entries='[]'
+          for arch in x86_64 aarch64; do
+            case $arch in x86_64) platform=amd64 ;; aarch64) platform=arm64 ;; esac
+            oras push "$REPO:$VERSION-$arch" \
+              --artifact-type application/vnd.matte.app.v1 \
+              --annotation-file annotations.json \
+              --config manifest-$arch.json:application/vnd.matte.app.config.v1+json \
+              payload-$arch.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd \
+              jellyfin-tile.png:application/vnd.matte.app.banner.v1+png
+            desc=$(oras manifest fetch --descriptor "$REPO:$VERSION-$arch")
+            # All four flags are needed with cosign 3: without
+            # --new-bundle-format=false the box refuses the signature.
+            cosign sign --yes --key cosign.key --tlog-upload=false \
+              --new-bundle-format=false --use-signing-config=false \
+              "$REPO@$(echo "$desc" | jq -r .digest)"
+            entries=$(echo "$entries" | jq --argjson d "$desc" --arg p "$platform" \
+              '. + [{mediaType: $d.mediaType, digest: $d.digest, size: $d.size,
+                     artifactType: "application/vnd.matte.app.v1",
+                     platform: {architecture: $p, os: "linux"}}]')
+            echo "Pushed $REPO:$VERSION-$arch ($(echo "$desc" | jq -r .digest)), signed" >> "$GITHUB_STEP_SUMMARY"
+          done
           rm -f cosign.key
+          jq -n --argjson m "$entries" --argjson a "$annotations" '{
+            schemaVersion: 2,
+            mediaType: "application/vnd.oci.image.index.v1+json",
+            artifactType: "application/vnd.matte.app.v1",
+            manifests: $m,
+            annotations: $a
+          }' > index.json
+          oras manifest push --media-type application/vnd.oci.image.index.v1+json \
+            "$REPO:$VERSION" index.json
           oras tag "$REPO:$VERSION" latest
-          echo "Pushed $REPO:$VERSION ($DIGEST), signed, tagged latest" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed the index $REPO:$VERSION ($(oras resolve "$REPO:$VERSION")), tagged latest" >> "$GITHUB_STEP_SUMMARY"
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
