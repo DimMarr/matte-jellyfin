@@ -1,5 +1,5 @@
 //! Jellyfin: the films and shows of a Jellyfin server, played with the
-//! system player. A sandboxed TV OS app (TV OS decisions 0024 and 0035 to
+//! system player. A sandboxed Matte app (Matte decisions 0024 and 0035 to
 //! 0040): it reaches the system only through `system`.
 //!
 //! `nav` moves the focus, `api` talks to the server and `session` keeps it
@@ -14,7 +14,7 @@ mod demo;
 mod featured;
 mod nav;
 mod next_up;
-// TV OS's own (examples/hello-sandboxed), copied unchanged: kept in its
+// Matte's own (examples/hello-sandboxed), copied unchanged: kept in its
 // own format, and its `app()` isn't used here.
 #[allow(dead_code, clippy::type_complexity)]
 #[rustfmt::skip]
@@ -28,6 +28,7 @@ mod views_cache;
 slint::include_modules!();
 
 use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User, View, ViewKind};
+use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, ACCOUNT, COLUMNS, SEARCH};
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
@@ -39,7 +40,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
-use tvos_http::{Client, Error};
 
 /// Geometry of ui/screen.slint: list rows and poster rows, and how much
 /// shows above and below.
@@ -451,7 +451,7 @@ struct Jellyfin {
     nav: Nav,
     session: Session,
     /// Where the session is kept, only the app can read it.
-    private: tvos_storage::LocalStorage,
+    private: matte_storage::LocalStorage,
     http: Client,
     /// Bumped when the server, the user or what is open changes: answers
     /// to older requests are dropped.
@@ -2279,7 +2279,7 @@ impl Jellyfin {
                 match c.kind {
                     // An episode's page: play it, or mark it.
                     Kind::Season | Kind::Episode | Kind::Movie => self.open(c, series),
-                    _ => self.app.flash("TV OS can't open this", Tone::Info),
+                    _ => self.app.flash("Matte can't open this", Tone::Info),
                 }
             }
         }
@@ -2425,6 +2425,9 @@ impl Jellyfin {
             about,
             chapters: (!chapters.is_empty()).then_some(chapters),
             trickplay: None,
+            audio: None,
+            subtitles: None,
+            skip: None,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });

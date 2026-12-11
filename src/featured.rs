@@ -13,9 +13,9 @@
 use crate::api::{Api, Item, Kind as ItemKind};
 use crate::next_up::uri;
 use crate::system::content::{Featured, FeaturedKind, Item as Card, Kind, Publish};
+use matte_http::Error;
+use matte_storage::LocalStorage;
 use std::path::PathBuf;
-use tvos_http::Error;
-use tvos_storage::LocalStorage;
 
 /// The row's id, unique within the app.
 pub const CHANNEL: &str = "featured";

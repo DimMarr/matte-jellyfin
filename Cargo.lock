@@ -2279,6 +2279,78 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-api"
+version = "0.2.0"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-app-build"
+version = "0.2.0"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+dependencies = [
+ "slint-build",
+]
+
+[[package]]
+name = "matte-http"
+version = "0.2.0"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+dependencies = [
+ "aes",
+ "cbc",
+ "log",
+ "rustls",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "matte-jellyfin"
+version = "0.4.2"
+dependencies = [
+ "fontique",
+ "image",
+ "log",
+ "matte-app-build",
+ "matte-http",
+ "matte-sdk",
+ "matte-storage",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+]
+
+[[package]]
+name = "matte-sdk"
+version = "0.2.0"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-storage"
+version = "0.2.0"
+source = "git+https://github.com/RichardDorian/Matte?rev=405640820acc0ab622e4faf71805699f2f92825e#405640820acc0ab622e4faf71805699f2f92825e"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4085,78 +4157,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
-]
-
-[[package]]
-name = "tvos-api"
-version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=4517e01da724247b681bea8c8dd52e7daaee1be4#4517e01da724247b681bea8c8dd52e7daaee1be4"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tvos-app-build"
-version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=4517e01da724247b681bea8c8dd52e7daaee1be4#4517e01da724247b681bea8c8dd52e7daaee1be4"
-dependencies = [
- "slint-build",
-]
-
-[[package]]
-name = "tvos-http"
-version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=4517e01da724247b681bea8c8dd52e7daaee1be4#4517e01da724247b681bea8c8dd52e7daaee1be4"
-dependencies = [
- "aes",
- "cbc",
- "log",
- "rustls",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "tvos-jellyfin"
-version = "0.4.2"
-dependencies = [
- "fontique",
- "image",
- "log",
- "png",
- "serde",
- "serde_json",
- "slint",
- "tvos-app-build",
- "tvos-http",
- "tvos-sdk",
- "tvos-storage",
-]
-
-[[package]]
-name = "tvos-sdk"
-version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=4517e01da724247b681bea8c8dd52e7daaee1be4#4517e01da724247b681bea8c8dd52e7daaee1be4"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-api",
-]
-
-[[package]]
-name = "tvos-storage"
-version = "0.1.0"
-source = "git+https://github.com/RichardDorian/tvos?rev=4517e01da724247b681bea8c8dd52e7daaee1be4#4517e01da724247b681bea8c8dd52e7daaee1be4"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
 ]
 
 [[package]]

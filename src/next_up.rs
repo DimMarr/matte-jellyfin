@@ -11,9 +11,9 @@
 
 use crate::api::{Api, Item};
 use crate::system::content::{Item as Card, Kind, Publish};
+use matte_http::Error;
+use matte_storage::LocalStorage;
 use std::path::PathBuf;
-use tvos_http::Error;
-use tvos_storage::LocalStorage;
 
 /// The row's id, unique within the app.
 pub const CHANNEL: &str = "next-up";
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn stills_of_episodes_no_longer_listed_go() {
-        let dir = std::env::temp_dir().join(format!("tvos-jellyfin-next-up-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-jellyfin-next-up-{}", std::process::id()));
         let store = LocalStorage::new(&dir);
         for key in ["next-up/a", "next-up/b", "session"] {
             store.set(key, "x").unwrap();

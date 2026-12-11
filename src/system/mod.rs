@@ -1,10 +1,10 @@
-//! How Jellyfin reaches TV OS as a sandboxed app (TV OS decisions 0035 to
-//! 0040): its Varlink APIs through `tvos-sdk`, and the Slint platform that
-//! draws into the shell's buffers (`crate::platform`, TV OS's own).
+//! How Jellyfin reaches Matte as a sandboxed app (Matte decisions 0035 to
+//! 0040): its Varlink APIs through `matte-sdk`, and the Slint platform that
+//! draws into the shell's buffers (`crate::platform`, Matte's own).
 //!
 //! The rest of the app keeps one handle on the system, [`App`]: cheap to
 //! clone, UI thread only. Every call to the system is best effort: an
-//! error is logged (it ends up in `tvos-appctl logs`) and the app goes on.
+//! error is logged (it ends up in `matte-appctl logs`) and the app goes on.
 //!
 //! Run with `--headless --script "<steps>"` it needs no system (`script`):
 //! it plays the steps (remote actions by name, `wait:<ms>`, `open:<uri>`,
@@ -14,18 +14,18 @@
 
 mod script;
 
-pub use tvos_sdk::{content, player, RequestText, TextLayout, Tone};
+pub use matte_sdk::{content, player, RequestText, TextLayout, Tone};
 
 use crate::platform;
+use matte_storage::{CacheStorage, LocalStorage};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use tvos_storage::{CacheStorage, LocalStorage};
 
 /// Where a sandboxed app's own folders are, in its container.
 const DATA: &str = "/data";
 const CACHE: &str = "/cache";
-/// The most characters a toast may have (`org.tvos.notify.v1`).
+/// The most characters a toast may have (`org.matte.notify.v1`).
 const TOAST_MAX: usize = 200;
 
 /// A remote action meant for the app. The system keeps Home, Menu, the
@@ -79,7 +79,7 @@ pub fn step(index: usize, len: usize, delta: i32) -> Option<usize> {
     (next >= 0 && (next as usize) < len).then_some(next as usize)
 }
 
-/// The app runs a script, not under TV OS: work it would do in the
+/// The app runs a script, not under Matte: work it would do in the
 /// background can be done at once (screenshots must not depend on timing),
 /// and nothing reaches a server.
 pub fn headless() -> bool {
@@ -99,7 +99,7 @@ type ScriptSteps = Box<dyn FnMut(&str) -> bool>;
 
 struct Inner {
     /// The system's APIs; `None` in a headless run.
-    sdk: Option<&'static tvos_sdk::App>,
+    sdk: Option<&'static matte_sdk::App>,
     data_dir: PathBuf,
     local: LocalStorage,
     cache: CacheStorage,
@@ -114,8 +114,8 @@ thread_local! {
 /// Why the app couldn't start.
 #[derive(Debug)]
 pub enum Error {
-    /// Not started by TV OS: its API sockets aren't there.
-    NotStarted(tvos_sdk::Error),
+    /// Not started by Matte: its API sockets aren't there.
+    NotStarted(matte_sdk::Error),
     Io(std::io::Error),
     Platform(String),
 }
@@ -123,7 +123,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotStarted(e) => write!(f, "not started by TV OS (run it from Home, or with --headless --script): {e}"),
+            Error::NotStarted(e) => write!(f, "not started by Matte (run it from Home, or with --headless --script): {e}"),
             Error::Io(e) => write!(f, "{e}"),
             Error::Platform(e) => write!(f, "Slint platform: {e}"),
         }
@@ -144,7 +144,7 @@ pub fn start() -> Result<App, Error> {
             (None, data, cache)
         }
         None => {
-            let sdk: &'static tvos_sdk::App = Box::leak(Box::new(tvos_sdk::App::connect().map_err(Error::NotStarted)?));
+            let sdk: &'static matte_sdk::App = Box::leak(Box::new(matte_sdk::App::connect().map_err(Error::NotStarted)?));
             platform::install(sdk);
             platform::on_event(from_system);
             listen_to_player(sdk);
@@ -154,7 +154,7 @@ pub fn start() -> Result<App, Error> {
     let app = App {
         inner: Rc::new(Inner {
             sdk,
-            local: LocalStorage::new(tvos_storage::local_dir(&data_dir)),
+            local: LocalStorage::new(matte_storage::local_dir(&data_dir)),
             cache: CacheStorage::new(cache_dir),
             data_dir,
             handler: RefCell::new(None),
@@ -168,8 +168,8 @@ pub fn start() -> Result<App, Error> {
 /// What the system says, for the app (UI thread, from the platform). Frame
 /// bookkeeping stays with the platform; the media keys and the rest aren't
 /// used here.
-fn from_system(e: tvos_sdk::Event) {
-    use tvos_sdk::Event as E;
+fn from_system(e: matte_sdk::Event) {
+    use matte_sdk::Event as E;
     match e {
         E::Open(uri) => deliver(Event::Open(uri)),
         E::Action(name) => {
@@ -186,7 +186,7 @@ fn from_system(e: tvos_sdk::Event) {
 
 /// The player's news, read on a thread of its own and handed to the UI
 /// thread.
-fn listen_to_player(sdk: &tvos_sdk::App) {
+fn listen_to_player(sdk: &matte_sdk::App) {
     let events = match sdk.player_events() {
         Ok(e) => e,
         Err(e) => return log::warn!("jellyfin: no news from the player: {e}"),
@@ -228,7 +228,7 @@ fn script_step(step: &str) -> bool {
 }
 
 /// Log a call's failure; the app goes on.
-fn logged(what: &str, r: Result<(), tvos_sdk::Error>) {
+fn logged(what: &str, r: Result<(), matte_sdk::Error>) {
     if let Err(e) = r {
         log::warn!("jellyfin: {what}: {e:?}");
     }
@@ -361,7 +361,7 @@ impl App {
     }
 }
 
-/// The log, on stderr: TV OS keeps an app's stderr (`tvos-appctl logs`).
+/// The log, on stderr: Matte keeps an app's stderr (`matte-appctl logs`).
 mod logger {
     struct Stderr;
 

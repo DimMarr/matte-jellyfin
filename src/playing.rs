@@ -3,13 +3,13 @@
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
 //!
-//! The sandbox's player (`org.tvos.player.v1`) takes no subtitle files and
+//! The sandbox's player (`org.matte.player.v1`) takes no subtitle files and
 //! no segments to skip yet: the server's aren't fetched.
 
 use crate::api::{Api, Details, Item, Kind, MediaStream};
 use crate::system::player::{About, Chapter, Credit};
+use matte_storage::CacheStorage;
 use std::path::{Path, PathBuf};
-use tvos_storage::CacheStorage;
 
 /// The poster the player shows, 2:3, at twice its size on the stage.
 const POSTER: (u32, u32) = (416, 624);
@@ -34,7 +34,7 @@ pub struct Fetched {
 
 /// The item's details and its poster (on a worker thread). The poster is
 /// best effort: without it, About shows the rest.
-pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, tvos_http::Error> {
+pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, matte_http::Error> {
     let details = api.details(&item.id)?;
     let poster = poster(api, item, cache);
     Ok(Fetched { details, poster })
@@ -50,7 +50,7 @@ fn poster(api: &Api, item: &Item, cache: &CacheStorage) -> Option<PathBuf> {
     if let Ok(Some(path)) = cache.path(&key) {
         return Some(path);
     }
-    match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
+    match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| matte_http::Error::Network(e.to_string()))) {
         // The path the shell reads it from.
         Ok(()) => cache.path(&key).ok().flatten(),
         Err(e) => {

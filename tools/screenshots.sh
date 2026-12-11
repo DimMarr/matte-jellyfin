@@ -9,7 +9,7 @@ data=$(mktemp -d)
 trap 'rm -rf "$data"' EXIT
 mkdir -p "$out"
 shot() {
-    target/debug/tvos-jellyfin --headless --data "$data/$1" --script "$2 shot:$out/$1.png"
+    target/debug/matte-jellyfin --headless --data "$data/$1" --script "$2 shot:$out/$1.png"
 }
 shot home "library-demo home-demo down down"
 shot sign-in ""

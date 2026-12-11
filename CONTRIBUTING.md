@@ -5,7 +5,7 @@ Thanks for helping. Issues and pull requests are welcome.
 ## Build and test
 
 You need Rust (stable, at least the `rust-version` in `Cargo.toml`) and
-zstd. The TV OS crates are fetched from the TV OS repository at the commit
+zstd. The Matte crates are fetched from the Matte repository at the commit
 `Cargo.toml` pins.
 
 ```sh
@@ -14,7 +14,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
-The app runs without TV OS, headless, against a made-up server
+The app runs without Matte, headless, against a made-up server
 (`src/demo.rs`): that is how the tests and the screenshots are made. It
 never talks to a real server headless.
 
@@ -23,7 +23,7 @@ cargo run -- --headless --data /tmp/jf --script "library-demo right shot:/tmp/fi
 tools/screenshots.sh                             # regenerate docs/screenshots/
 ```
 
-To run it inside TV OS on a PC, see *Run it on a PC* in the README.
+To run it inside Matte on a PC, see *Run it on a PC* in the README.
 
 ## Pull requests
 
@@ -39,13 +39,13 @@ To run it inside TV OS on a PC, see *Run it on a PC* in the README.
    (`tools/version.sh` checks they agree; each release must be higher than
    the last, as a box refuses a downgrade), commit `chore(release): vX.Y.Z`.
 3. Tag `vX.Y.Z` and push the tag: the *Release* workflow builds the static
-   payload, pushes it to `ghcr.io/dimmarr/tvos-jellyfin`, signs it with the
+   payload, pushes it to `ghcr.io/dimmarr/matte-jellyfin`, signs it with the
    `COSIGN_PRIVATE_KEY` secret and tags it `latest`. That is all: the App
    Store installs what `latest` is, so boxes see the update.
 
-## Updating the TV OS SDK
+## Updating the Matte SDK
 
-`tvos-sdk`, `tvos-http`, `tvos-storage` and `tvos-app-build` are pinned to
-one TV OS commit. Bump all four `rev`s together, keep `slint` at the version
+`matte-sdk`, `matte-http`, `matte-storage` and `matte-app-build` are pinned to
+one Matte commit. Bump all four `rev`s together, keep `slint` at the version
 that commit uses, and copy `examples/hello-sandboxed/src/platform.rs` from
 it into `src/platform.rs` unchanged.

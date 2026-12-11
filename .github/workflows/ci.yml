@@ -59,7 +59,7 @@ jobs:
       - run: tools/payload.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: tvos-jellyfin-payload
+          name: matte-jellyfin-payload
           path: |
             payload.tar.zst
             manifest.json

@@ -1,10 +1,10 @@
 //! How a library's grid is sorted, kept per library in the app's data
 //! folder.
 
+use matte_storage::LocalStorage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use tvos_storage::LocalStorage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum By {

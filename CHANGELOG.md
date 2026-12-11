@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- TV OS is now Matte, and the app follows its new names: the `matte-*`
+  crates, the `@matte` Slint library, the `vnd.matte.*` media types of the
+  release and `matte-repo.toml` for this repository. A Matte box only
+  finds and installs the app under these names; a box still on TV OS
+  keeps the version it has.
+- The project is now `DimMarr/matte-jellyfin`, and so are its binary and
+  its image, `ghcr.io/dimmarr/matte-jellyfin` (the old links redirect).
+
 ## [0.4.2] - 2026-12-08
 
 ### Changed
@@ -171,11 +181,11 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.2...HEAD
-[0.4.2]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.1...v0.4.2
-[0.4.1]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/DimMarr/tvos-jellyfin/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/DimMarr/tvos-jellyfin/releases/tag/v0.1.0
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/DimMarr/matte-jellyfin/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/DimMarr/matte-jellyfin/releases/tag/v0.1.0

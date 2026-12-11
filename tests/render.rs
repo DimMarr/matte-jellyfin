@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
-const GROUND: [u8; 3] = [0x0B, 0x0D, 0x10];
+const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 
 /// Run `script` and shoot the screen: the picture and what the app logged
 /// (what it asked the shell for).
@@ -16,11 +16,11 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
     // Never signed in before.
     let data = dir.join(format!("data-{name}"));
     let _ = std::fs::remove_dir_all(&data);
-    let run = Command::new(env!("CARGO_BIN_EXE_tvos-jellyfin"))
+    let run = Command::new(env!("CARGO_BIN_EXE_matte-jellyfin"))
         .args(["--headless", "--data", &data.to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .output()
-        .expect("run tvos-jellyfin");
+        .expect("run matte-jellyfin");
     assert!(run.status.success());
     (out, String::from_utf8_lossy(&run.stderr).into_owned())
 }

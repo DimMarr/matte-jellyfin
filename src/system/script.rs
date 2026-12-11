@@ -1,6 +1,6 @@
 //! The Slint platform of a headless run (`--headless --script "<steps>"`),
 //! for tests and screenshots: no system, simulated time, the screen
-//! written as PNGs. Under TV OS the app runs on `crate::platform` instead.
+//! written as PNGs. Under Matte the app runs on `crate::platform` instead.
 
 use super::{deliver, script_step, Action, Event};
 use crate::platform::STAGE;
@@ -132,7 +132,7 @@ pub fn args() -> Option<(Vec<String>, PathBuf)> {
         }
     }
     headless.then(|| {
-        let data = data.map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("tvos-jellyfin"));
+        let data = data.map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("matte-jellyfin"));
         (script.split_whitespace().map(String::from).collect(), data)
     })
 }
