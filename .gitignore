@@ -1,4 +1,5 @@
 /target
 /dist
 /shots/*.tmp
-/payload.tar.zst
+/payload-*.tar.zst
+/manifest-*.json

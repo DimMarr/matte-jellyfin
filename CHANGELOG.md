@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An aarch64 build, for Matte's Raspberry Pi boxes. Each release now
+  publishes one artifact per architecture and an OCI index of both as its
+  version and `latest`, so a box installs its own. A box needs a Matte
+  that reads that index (RichardDorian/Matte#124); older ones can't
+  install or update the app from this release on.
+
 ## [0.4.3] - 2026-12-11
 
 ### Changed

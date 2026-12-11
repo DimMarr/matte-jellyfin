@@ -49,19 +49,26 @@ jobs:
       - run: cargo check --locked
 
   payload:
-    name: Payload (x86-64, static)
-    runs-on: ubuntu-24.04
+    name: Payload (${{ matrix.arch }}, static)
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get install -y zstd
-      - run: tools/payload.sh
+      - run: tools/payload.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         with:
-          name: matte-jellyfin-payload
+          name: matte-jellyfin-payload-${{ matrix.arch }}
           path: |
-            payload.tar.zst
-            manifest.json
+            payload-${{ matrix.arch }}.tar.zst
+            manifest-${{ matrix.arch }}.json
             jellyfin-tile.png
           retention-days: 14
