@@ -6,6 +6,19 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Pictures are kept on the box: posters, stills, backdrops and logos
+  show at once on the next launch instead of loading again, and a
+  picture changed on the server is fetched anew.
+- A picture that failed to load because of the network or a busy server
+  is asked for again a few seconds later, then less and less often,
+  instead of staying blank until the app is relaunched.
+- A tile whose picture is on its way stays plain instead of showing the
+  film placeholder for a moment, and Home's title waits for its logo
+  instead of being replaced by it.
+- Pictures that arrive together are drawn together, in one redraw.
+
 ## [0.4.4] - 2026-12-11
 
 ### Added

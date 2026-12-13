@@ -275,7 +275,7 @@ fn backdrop() -> slint::Image {
             Rgb8Pixel { r: (230.0 - 60.0 * y) as u8, g: (150.0 - 40.0 * y + 40.0 * x) as u8, b: (90.0 + 90.0 * x) as u8 }
         };
     }
-    crate::shade_backdrop(&mut b);
+    crate::pictures::shade_backdrop(&mut b);
     slint::Image::from_rgb8(b)
 }
 
