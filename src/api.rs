@@ -12,6 +12,14 @@ const TICKS_PER_MS: u64 = 10_000;
 /// The largest answer taken: a page of items is far below it.
 const MAX_JSON: u64 = 8 << 20;
 const MAX_IMAGE: u64 = 8 << 20;
+
+/// A picture's version in its URL: its tag, made safe.
+fn tag_param(tag: Option<&str>) -> String {
+    match tag {
+        Some(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric()) => format!("&tag={t}"),
+        _ => String::new(),
+    }
+}
 /// The pictures named with each title. Thumb isn't used, but without it
 /// Jellyfin (10.11) leaves out the show's backdrop of an episode
 /// (`ParentBackdropItemId`): Home's episodes would have none.
@@ -275,6 +283,20 @@ impl Item {
 
     pub fn has_logo(&self) -> bool {
         self.image_tags.logo.is_some()
+    }
+
+    /// The version of its poster, if it has one.
+    pub fn poster_tag(&self) -> Option<&str> {
+        self.image_tags.primary.as_deref()
+    }
+
+    /// The version of the backdrop `backdrop_id` names.
+    pub fn backdrop_tag(&self) -> Option<&str> {
+        if self.has_backdrop() { self.backdrop_image_tags.first() } else { self.parent_backdrop_image_tags.first() }.map(String::as_str)
+    }
+
+    pub fn logo_tag(&self) -> Option<&str> {
+        self.image_tags.logo.as_deref()
     }
 
     /// What stands for it as a poster: an episode's is its show's (its own
@@ -848,22 +870,23 @@ impl Api {
         self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
     }
 
-    /// The poster, about `width` pixels wide.
-    pub fn poster(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
-        let url = format!("{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90", self.url);
+    /// The poster, cropped to fill `width` x `height`. `tag` names the
+    /// picture's version: the server keeps its answer for it.
+    pub fn poster(&self, id: &str, tag: Option<&str>, width: u32, height: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90{}", self.url, tag_param(tag));
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 
     /// The first backdrop, cropped to fill `width` x `height`.
-    pub fn backdrop(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
-        let url = format!("{}/Items/{id}/Images/Backdrop/0?fillWidth={width}&fillHeight={height}&quality=85", self.url);
+    pub fn backdrop(&self, id: &str, tag: Option<&str>, width: u32, height: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Backdrop/0?fillWidth={width}&fillHeight={height}&quality=85{}", self.url, tag_param(tag));
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 
     /// The logo, at most `width` pixels wide, as a PNG (it keeps its
     /// transparency).
-    pub fn logo(&self, id: &str, width: u32) -> Result<Vec<u8>, Error> {
-        let url = format!("{}/Items/{id}/Images/Logo?maxWidth={width}&format=Png", self.url);
+    pub fn logo(&self, id: &str, tag: Option<&str>, width: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Logo?maxWidth={width}&format=Png{}", self.url, tag_param(tag));
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 

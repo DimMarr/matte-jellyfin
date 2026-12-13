@@ -50,7 +50,7 @@ fn poster(api: &Api, item: &Item, cache: &CacheStorage) -> Option<PathBuf> {
     if let Ok(Some(path)) = cache.path(&key) {
         return Some(path);
     }
-    match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| matte_http::Error::Network(e.to_string()))) {
+    match api.poster(&item.id, item.poster_tag(), POSTER.0, POSTER.1).and_then(|b| cache.set(&key, b).map_err(|e| matte_http::Error::Network(e.to_string()))) {
         // The path the shell reads it from.
         Ok(()) => cache.path(&key).ok().flatten(),
         Err(e) => {

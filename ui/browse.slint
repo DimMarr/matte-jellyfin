@@ -107,6 +107,8 @@ export component BrowseView {
     in property <int> featured-index;
     in property <bool> has-hero-logo;
     in property <image> hero-logo;
+    // The logo is on its way: the name keeps its place, unseen.
+    in property <bool> hero-logo-coming;
     in property <bool> on-watch;
     in property <string> empty-text;
     in property <bool> error;
@@ -157,6 +159,7 @@ export component BrowseView {
                 }
             }
             if !root.has-hero-logo: Text {
+                visible: !root.hero-logo-coming;
                 width: 760px;
                 text: root.title;
                 wrap: word-wrap;
