@@ -14,9 +14,9 @@ mod demo;
 mod featured;
 mod nav;
 mod next_up;
-// Matte's own (examples/hello-sandboxed), copied unchanged: kept in its
-// own format, and its `app()` isn't used here.
-#[allow(dead_code, clippy::type_complexity)]
+// Matte's own (examples/hello-sandboxed), copied without its unused
+// `app()`: kept in its own format.
+#[allow(clippy::type_complexity)]
 #[rustfmt::skip]
 mod platform;
 mod playing;
