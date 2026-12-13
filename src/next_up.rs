@@ -50,7 +50,7 @@ pub fn fetch(api: &Api, store: &LocalStorage) -> Result<Vec<(Item, Option<PathBu
         let still = if let Ok(Some(path)) = store.path(&key) {
             Some(path)
         } else if item.has_poster() {
-            match api.poster(&item.id, STILL.0, STILL.1) {
+            match api.poster(&item.id, item.poster_tag(), STILL.0, STILL.1) {
                 Ok(bytes) => match store.set(&key, bytes) {
                     Ok(()) => store.path(&key).ok().flatten(),
                     Err(e) => {

@@ -14,9 +14,10 @@ mod demo;
 mod featured;
 mod nav;
 mod next_up;
-// Matte's own (examples/hello-sandboxed), copied unchanged: kept in its
-// own format, and its `app()` isn't used here.
-#[allow(dead_code, clippy::type_complexity)]
+mod pictures;
+// Matte's own (examples/hello-sandboxed), copied without its unused
+// `app()`: kept in its own format.
+#[allow(clippy::type_complexity)]
 #[rustfmt::skip]
 mod platform;
 mod playing;
@@ -30,13 +31,14 @@ slint::include_modules!();
 use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User, View, ViewKind};
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, ACCOUNT, COLUMNS, SEARCH};
-use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use pictures::{Decoded, Failures, Pic, Wanted, Workers};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
@@ -76,12 +78,8 @@ const POSTERS_KEPT: usize = 80;
 /// The most titles a jump to a letter loads at once.
 const JUMP_MAX: usize = 1000;
 use api::PAGE;
-/// Posters asked for and not loaded yet, newest first; more are forgotten
-/// (asked again if they come back on screen).
-const POSTERS_QUEUED: usize = 40;
+/// Threads fetching the grids' and shelves' pictures.
 const POSTER_WORKERS: usize = 3;
-/// Memory one picture may take while decoding.
-const MAX_DECODE_BYTES: u64 = 48 << 20;
 /// How often the server is asked whether the code was entered, and how long.
 const CODE_POLL: Duration = Duration::from_secs(2);
 /// How long after playback stops Next up is fetched again: the server
@@ -267,44 +265,6 @@ fn episode_number(i: &Item, season: bool) -> String {
     }
 }
 
-/// Which of a title's pictures.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pic {
-    Primary,
-    Backdrop,
-    /// Kept with its transparency, fitted in the size asked.
-    Logo,
-}
-
-/// A picture decoded, still to be put in a `slint::Image` (on the UI
-/// thread: they aren't `Send`).
-enum Decoded {
-    Rgb(SharedPixelBuffer<Rgb8Pixel>),
-    Rgba(SharedPixelBuffer<Rgba8Pixel>),
-}
-
-impl Decoded {
-    fn image(self) -> slint::Image {
-        match self {
-            Decoded::Rgb(b) => slint::Image::from_rgb8(b),
-            Decoded::Rgba(b) => slint::Image::from_rgba8(b),
-        }
-    }
-}
-
-struct PosterJob {
-    epoch: u64,
-    api: Api,
-    id: String,
-    pic: Pic,
-    /// Where it is kept: the id, or the id and the size of a still.
-    key: String,
-    /// In the screen's pixels.
-    size: (u32, u32),
-}
-
-type PosterQueue = Arc<(Mutex<Vec<PosterJob>>, Condvar)>;
-
 /// A title of the server being played.
 struct Playing {
     api: Api,
@@ -488,18 +448,17 @@ struct Jellyfin {
     /// The open page's poster at its size there: the title's id, the epoch
     /// it was asked in, and the poster once it is here.
     page_poster: Option<(String, u64, Option<slint::Image>)>,
-    /// Posters the server couldn't give, not asked again until the next
-    /// launch.
-    posters_failed: HashSet<String>,
+    /// Posters the server couldn't give: asked again later, or at the
+    /// next launch if it has none.
+    posters_failed: Failures,
     /// Backdrops, shaded where the text sits, last shown last: going back
     /// to a title shows its own at once. At most `BACKDROPS_BYTES`.
     backdrops: VecDeque<(String, slint::Image)>,
     /// The backdrop on its way, and the epoch it was asked in.
     backdrop_asked: Option<(String, u64)>,
-    /// Backdrops the server couldn't give, not asked again until the next
-    /// launch.
-    backdrops_failed: HashSet<String>,
-    queue: Option<PosterQueue>,
+    /// Backdrops the server couldn't give, by title, as `posters_failed`.
+    backdrops_failed: Failures,
+    queue: Option<Arc<Workers>>,
     scroll: f32,
     /// The user name and address last typed, to correct rather than type
     /// again.
@@ -554,6 +513,38 @@ fn with(f: impl FnOnce(&mut Jellyfin)) {
 /// Run `f` on the app's state from any thread (on the UI thread, later).
 fn later(f: impl FnOnce(&mut Jellyfin) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
+}
+
+/// Redraw in `wait`: what failed to load is asked for again if it is
+/// still on screen.
+fn wake_in(wait: Duration) {
+    slint::Timer::single_shot(wait, || with(|_| {}));
+}
+
+/// A tile's picture: here, on its way (the tile stays plain until it
+/// is), or none to show (the tile shows its placeholder).
+enum Picture {
+    Here(slint::Image),
+    Coming,
+    Missing,
+}
+
+impl Picture {
+    fn image(self) -> Option<slint::Image> {
+        match self {
+            Picture::Here(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// `has-poster`, `poster` and `loading` of a `PosterTile`.
+    fn tile(self) -> (bool, slint::Image, bool) {
+        match self {
+            Picture::Here(i) => (true, i, false),
+            Picture::Coming => (false, Default::default(), true),
+            Picture::Missing => (false, Default::default(), false),
+        }
+    }
 }
 
 fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
@@ -628,10 +619,10 @@ fn main() {
         posters: HashMap::new(),
         poster_order: VecDeque::new(),
         page_poster: None,
-        posters_failed: HashSet::new(),
+        posters_failed: Failures::default(),
         backdrops: VecDeque::new(),
         backdrop_asked: None,
-        backdrops_failed: HashSet::new(),
+        backdrops_failed: Failures::default(),
         queue: None,
         scroll: 0.0,
         typed_user: String::new(),
@@ -680,7 +671,7 @@ fn logo(size: u32) -> slint::Image {
     match image::load_from_memory(include_bytes!("../ui/jellyfin.png")) {
         Ok(i) => {
             let i = i.resize_exact(size, size, image::imageops::FilterType::CatmullRom).into_rgba8();
-            slint::Image::from_rgba8(SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
         }
         Err(e) => {
             log::error!("the built-in logo is damaged: {e}");
@@ -780,113 +771,9 @@ fn details(i: &Item) -> String {
     d.join(" · ")
 }
 
-/// Decode a picture and scale it to `size`, cropped in the middle.
-fn decode_picture(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    r.limits(limits);
-    let img = r.decode().map_err(|e| e.to_string())?;
-    // Cropped first: scaling a very long picture whole would take far more
-    // memory than decoding it.
-    let (w, h) = (img.width().max(1), img.height().max(1));
-    let cw = w.min((h * size.0 / size.1).max(1));
-    let ch = h.min((w * size.1 / size.0).max(1));
-    let img = img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch);
-    let img = img.resize_exact(size.0, size.1, image::imageops::FilterType::CatmullRom).into_rgb8();
-    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
-}
-
-/// Decode a logo and fit it in `size`, its proportions and transparency
-/// kept.
-fn decode_logo(data: &[u8], size: (u32, u32)) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
-    let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    r.limits(limits);
-    let img = r.decode().map_err(|e| e.to_string())?;
-    let img = img.resize(size.0, size.1, image::imageops::FilterType::CatmullRom).into_rgba8();
-    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
-}
-
-/// Darken a page's backdrop where its text and shelf sit: towards the
-/// left, the bottom and, a little, the top. Done once in the picture's
-/// pixels: full-screen gradients drawn over it would be blended again at
-/// every redraw.
-fn shade_backdrop(p: &mut SharedPixelBuffer<Rgb8Pixel>) {
-    let (w, h) = (p.width() as usize, p.height() as usize);
-    let smooth = |t: f32| {
-        let t = t.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    // The design system's ground.
-    let ground = [0x0B as f32, 0x0D as f32, 0x10 as f32];
-    let rows: Vec<f32> = (0..h)
-        .map(|y| {
-            let v = y as f32 / h as f32;
-            // Under the shelf, and a little under the top.
-            let bottom = 0.94 * smooth((v - 0.38) / 0.42);
-            let top = 0.5 * (1.0 - smooth(v / 0.22));
-            bottom.max(top)
-        })
-        .collect();
-    let columns: Vec<f32> = (0..w).map(|x| 0.94 * (1.0 - smooth((x as f32 / w as f32 - 0.28) / 0.5))).collect();
-    for (i, px) in p.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = (i % w, i / w);
-        let d = columns[x].max(rows[y]);
-        let mix = |c: u8, g: f32| (c as f32 * (1.0 - d) + g * d).round() as u8;
-        *px = Rgb8Pixel { r: mix(px.r, ground[0]), g: mix(px.g, ground[1]), b: mix(px.b, ground[2]) };
-    }
-}
-
 /// `length` logical pixels in the screen's pixels.
 fn on_screen(length: u32, scale: f32) -> u32 {
     ((length as f32 * scale).round() as u32).max(1)
-}
-
-fn poster_worker(q: PosterQueue) {
-    loop {
-        let job = {
-            let mut g = q.0.lock().unwrap();
-            loop {
-                match g.pop() {
-                    Some(j) => break j,
-                    None => g = q.1.wait(g).unwrap(),
-                }
-            }
-        };
-        let (w, h) = job.size;
-        let r = match job.pic {
-            Pic::Primary => job.api.poster(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size).map(Decoded::Rgb)),
-            Pic::Backdrop => job.api.backdrop(&job.id, w, h).map_err(|e| e.to_string()).and_then(|b| decode_picture(&b, job.size).map(Decoded::Rgb)),
-            Pic::Logo => job.api.logo(&job.id, w).map_err(|e| e.to_string()).and_then(|b| decode_logo(&b, job.size).map(Decoded::Rgba)),
-        };
-        if let Err(e) = &r {
-            log::info!("jellyfin: poster {}: {e}", job.id);
-        }
-        later(move |j| {
-            // One of before a relaunch: launched() forgot it was asked.
-            if j.epoch != job.epoch {
-                return;
-            }
-            match r {
-                Ok(b) => {
-                    if let Some(slot) = j.posters.get_mut(&job.key) {
-                        *slot = Some(b.image());
-                    }
-                }
-                // Not asked again until the next launch: on every redraw
-                // it would be.
-                Err(_) => {
-                    j.posters.remove(&job.key);
-                    j.poster_order.retain(|k| *k != job.key);
-                    j.posters_failed.insert(job.key);
-                }
-            }
-        });
-    }
 }
 
 /// What is watched, told to the server in order on a thread of its own.
@@ -2596,13 +2483,13 @@ impl Jellyfin {
         if !item.has_poster() {
             return;
         }
-        let id = item.id.clone();
-        let (w, h) = self.on_screen(STILL);
+        let wanted = Wanted { pic: Pic::Primary, id: item.id.clone(), tag: item.poster_tag().map(String::from), size: self.on_screen(STILL) };
+        let cache = self.app.cache_storage().clone();
         self.ask(
-            move |api| api.poster(&id, w, h).map(|b| decode_picture(&b, (w, h))),
+            move |api| wanted.get(&api, &cache),
             |j, r| {
                 if let (Some(Over::Next(n)), Ok(Ok(b))) = (j.over.last_mut(), r) {
-                    n.still = Some(slint::Image::from_rgb8(b));
+                    n.still = Some(b.image());
                 }
             },
         );
@@ -2718,8 +2605,8 @@ impl Jellyfin {
     fn sync_page(&mut self, ui: &JellyfinWindow) {
         // Without a backdrop of its own, a season or an episode shows its
         // show's; and the same for a poster.
-        let backdrop = self.pages.iter().rev().find_map(|p| p.item.backdrop_id().map(String::from));
-        let backdrop = backdrop.and_then(|id| self.page_backdrop(&id));
+        let backdrop = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.backdrop_id().is_some());
+        let backdrop = backdrop.and_then(|i| self.page_backdrop(&i));
         ui.set_has_backdrop(backdrop.is_some());
         ui.set_backdrop(backdrop.unwrap_or_default());
         let poster = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
@@ -2808,11 +2695,13 @@ impl Jellyfin {
                         (c.name.clone(), subtitle, self.poster(&c.poster_item()))
                     }
                 };
+                let (has_poster, poster, loading) = picture.tile();
                 PosterTile {
                     title: title.into(),
                     subtitle: subtitle.into(),
-                    has_poster: picture.is_some(),
-                    poster: picture.unwrap_or_default(),
+                    has_poster,
+                    poster,
+                    loading,
                     progress: c.progress(),
                     watched: c.played() && c.kind != Kind::Season,
                 }
@@ -2827,26 +2716,46 @@ impl Jellyfin {
     }
 
     fn page_poster(&mut self, item: &Item) -> Option<slint::Image> {
+        let failed = format!("{}@page", item.id);
         match &self.page_poster {
             Some((id, _, Some(p))) if *id == item.id => return Some(p.clone()),
             // Asked, unless the answer was dropped since.
             Some((id, epoch, None)) if *id == item.id && *epoch == self.epoch => {}
+            _ if self.posters_failed.waiting(&failed, Instant::now()) => {}
             _ => {
                 self.page_poster = Some((item.id.clone(), self.epoch, None));
-                let (id, asked) = (item.id.clone(), item.id.clone());
-                let size = self.on_screen(PAGE_POSTER);
+                let asked = item.id.clone();
+                let wanted = Wanted { pic: Pic::Primary, id: item.id.clone(), tag: item.poster_tag().map(String::from), size: self.on_screen(PAGE_POSTER) };
+                let cache = self.app.cache_storage().clone();
                 self.ask(
-                    move |api| api.poster(&id, size.0, size.1).map(|b| decode_picture(&b, size)),
-                    move |j, r| match (&mut j.page_poster, r) {
-                        (Some((id, _, slot)), Ok(Ok(b))) if *id == asked => *slot = Some(slint::Image::from_rgb8(b)),
-                        (_, Ok(Err(e))) => log::info!("jellyfin: poster {asked}: {e}"),
-                        (_, Err(e)) => log::info!("jellyfin: poster {asked}: {e}"),
-                        _ => {}
+                    move |api| wanted.get(&api, &cache),
+                    move |j, r| {
+                        let lasting = match (&mut j.page_poster, r) {
+                            (Some((id, _, slot)), Ok(Ok(b))) if *id == asked => {
+                                *slot = Some(b.image());
+                                return;
+                            }
+                            (_, Ok(Ok(_))) => return,
+                            (_, Ok(Err(e))) => {
+                                log::info!("jellyfin: poster {asked}: {e}");
+                                true
+                            }
+                            (_, Err(e)) => {
+                                log::info!("jellyfin: poster {asked}: {e}");
+                                pictures::lasting(&e)
+                            }
+                        };
+                        if j.page_poster.as_ref().is_some_and(|(id, _, _)| *id == asked) {
+                            j.page_poster = None;
+                        }
+                        if let Some(wait) = j.posters_failed.failed(format!("{asked}@page"), lasting, Instant::now()) {
+                            wake_in(wait);
+                        }
                     },
                 );
             }
         }
-        self.poster(item)
+        self.poster(item).image()
     }
 
     /// The backdrop of item `of`, if it is here: it is then the last used.
@@ -2858,25 +2767,32 @@ impl Jellyfin {
         Some(image)
     }
 
-    /// The backdrop of item `of`, if it is here; asked for if not, unless
-    /// it is on its way or the server couldn't give it.
-    fn page_backdrop(&mut self, of: &str) -> Option<slint::Image> {
+    /// The backdrop standing for `item` (`Item::backdrop_id`), if it is
+    /// here; asked for if not, unless it is on its way or the server
+    /// couldn't give it lately.
+    fn page_backdrop(&mut self, item: &Item) -> Option<slint::Image> {
+        let of = item.backdrop_id()?;
         if let Some(b) = self.backdrop(of) {
             return Some(b);
         }
         let asked = self.backdrop_asked.as_ref().is_some_and(|(id, epoch)| id == of && *epoch == self.epoch);
-        if asked || self.backdrops_failed.contains(of) {
+        if asked || self.backdrops_failed.waiting(of, Instant::now()) {
             return None;
         }
         self.backdrop_asked = Some((of.to_string(), self.epoch));
-        let (id, asked) = (of.to_string(), of.to_string());
-        let size = self.on_screen(BACKDROP);
+        let asked = of.to_string();
+        let wanted = Wanted { pic: Pic::Backdrop, id: of.to_string(), tag: item.backdrop_tag().map(String::from), size: self.on_screen(BACKDROP) };
+        let cache = self.app.cache_storage().clone();
         self.ask(
             move |api| {
-                api.backdrop(&id, size.0, size.1).map(|b| {
-                    decode_picture(&b, size).map(|mut p| {
-                        shade_backdrop(&mut p);
-                        p
+                // Kept on the disk as the server sent it, shaded here.
+                wanted.get(&api, &cache).map(|r| {
+                    r.map(|d| match d {
+                        Decoded::Rgb(mut p) => {
+                            pictures::shade_backdrop(&mut p);
+                            p
+                        }
+                        Decoded::Rgba(_) => unreachable!("a backdrop is decoded without transparency"),
                     })
                 })
             },
@@ -2884,14 +2800,24 @@ impl Jellyfin {
                 if j.backdrop_asked.as_ref().is_some_and(|(id, _)| *id == asked) {
                     j.backdrop_asked = None;
                 }
-                match r.map_err(|e| e.to_string()).and_then(|r| r) {
+                let lasting = match r {
                     // Kept though the focus moved on meanwhile: it may come
                     // back.
-                    Ok(b) => j.keep_backdrop(asked, slint::Image::from_rgb8(b)),
+                    Ok(Ok(b)) => {
+                        j.backdrops_failed.here(&asked);
+                        return j.keep_backdrop(asked, slint::Image::from_rgb8(b));
+                    }
+                    Ok(Err(e)) => {
+                        log::info!("jellyfin: backdrop {asked}: {e}");
+                        true
+                    }
                     Err(e) => {
                         log::info!("jellyfin: backdrop {asked}: {e}");
-                        j.backdrops_failed.insert(asked);
+                        pictures::lasting(&e)
                     }
+                };
+                if let Some(wait) = j.backdrops_failed.failed(asked, lasting, Instant::now()) {
+                    wake_in(wait);
                 }
             },
         );
@@ -2911,46 +2837,45 @@ impl Jellyfin {
     }
 
     /// The poster of `item` if it is here; asked for if not.
-    fn poster(&mut self, item: &Item) -> Option<slint::Image> {
+    fn poster(&mut self, item: &Item) -> Picture {
         self.picture(item, POSTER)
     }
 
     /// An episode's own picture, a still, at its size on a season's shelf.
-    fn episode_still(&mut self, item: &Item) -> Option<slint::Image> {
+    fn episode_still(&mut self, item: &Item) -> Picture {
         self.picture(item, EPISODE)
     }
 
     /// The picture of `item` at `size` (2:3 posters, or 16:9 stills) if
     /// it is here; asked for if not. Posters and stills are kept together.
-    fn picture(&mut self, item: &Item, size: (u32, u32)) -> Option<slint::Image> {
-        if !item.has_poster() {
-            return None;
+    fn picture(&mut self, item: &Item, size: (u32, u32)) -> Picture {
+        match item.poster_tag() {
+            Some(tag) => self.picture_of(&item.id, Some(tag), Pic::Primary, size),
+            None => Picture::Missing,
         }
-        self.picture_of(&item.id, Pic::Primary, size)
     }
 
     /// A Next up card's picture (16:9): an episode's own, else the
     /// backdrop of the film or of the show.
-    fn card_picture(&mut self, item: &Item) -> Option<slint::Image> {
+    fn card_picture(&mut self, item: &Item) -> Picture {
         if item.kind == Kind::Episode && item.has_poster() {
             return self.picture(item, CARD);
         }
-        let id = item.backdrop_id()?.to_string();
-        self.picture_of(&id, Pic::Backdrop, CARD)
+        match item.backdrop_id() {
+            Some(id) => self.picture_of(id, item.backdrop_tag(), Pic::Backdrop, CARD),
+            None => Picture::Missing,
+        }
     }
 
     /// Picture `pic` of item `id` at `size`, if it is here; asked for if
     /// not.
-    fn picture_of(&mut self, id: &str, pic: Pic, size: (u32, u32)) -> Option<slint::Image> {
+    fn picture_of(&mut self, id: &str, tag: Option<&str>, pic: Pic, size: (u32, u32)) -> Picture {
         let key = match pic {
             Pic::Primary if size == POSTER => id.to_string(),
             Pic::Primary => format!("{id}@{}x{}", size.0, size.1),
             Pic::Backdrop => format!("{id}#backdrop@{}x{}", size.0, size.1),
             Pic::Logo => format!("{id}#logo"),
         };
-        if self.posters_failed.contains(&key) {
-            return None;
-        }
         if let Some(p) = self.posters.get(&key) {
             let p = p.clone();
             if let Some(i) = self.poster_order.iter().position(|x| *x == key) {
@@ -2958,30 +2883,16 @@ impl Jellyfin {
                     self.poster_order.push_back(id);
                 }
             }
-            return p;
+            return p.map_or(Picture::Coming, Picture::Here);
         }
-        if system::headless() {
-            return None;
+        if system::headless() || self.posters_failed.waiting(&key, Instant::now()) {
+            return Picture::Missing;
         }
-        let api = self.api()?;
-        let size = self.on_screen(size);
-        let queue = self.queue.get_or_insert_with(|| {
-            let q: PosterQueue = Default::default();
-            for _ in 0..POSTER_WORKERS {
-                let q = q.clone();
-                let _ = std::thread::Builder::new().name("posters".into()).spawn(move || poster_worker(q));
-            }
-            q
-        });
-        let mut forgotten = Vec::new();
-        {
-            let mut g = queue.0.lock().unwrap();
-            if g.len() >= POSTERS_QUEUED {
-                forgotten.push(g.remove(0).key);
-            }
-            g.push(PosterJob { epoch: self.epoch, api, id: id.to_string(), pic, key: key.clone(), size });
-            queue.1.notify_one();
-        }
+        let Some(api) = self.api() else { return Picture::Missing };
+        let wanted = Wanted { pic, id: id.to_string(), tag: tag.map(String::from), size: self.on_screen(size) };
+        let cache = self.app.cache_storage().clone();
+        let workers = self.queue.get_or_insert_with(|| Workers::start(POSTER_WORKERS, cache, || later(Jellyfin::pictures_done)));
+        let mut forgotten: Vec<String> = workers.ask(self.epoch, api, wanted, key.clone()).into_iter().collect();
         self.posters.insert(key.clone(), None);
         self.poster_order.push_back(key);
         if self.poster_order.len() > POSTERS_KEPT {
@@ -2991,7 +2902,36 @@ impl Jellyfin {
             self.posters.remove(&id);
             self.poster_order.retain(|x| *x != id);
         }
-        None
+        Picture::Coming
+    }
+
+    /// The workers' pictures done since the last time, all at once: one
+    /// redraw for them all.
+    fn pictures_done(&mut self) {
+        let Some(workers) = self.queue.clone() else { return };
+        let now = Instant::now();
+        for done in workers.take_done() {
+            // One of before a relaunch: launched() forgot it was asked.
+            if done.epoch != self.epoch {
+                continue;
+            }
+            match done.result {
+                Ok(b) => {
+                    if let Some(slot) = self.posters.get_mut(&done.key) {
+                        *slot = Some(b.image());
+                    }
+                    self.posters_failed.here(&done.key);
+                }
+                Err(f) => {
+                    log::info!("jellyfin: picture {}: {}", done.key, f.why);
+                    self.posters.remove(&done.key);
+                    self.poster_order.retain(|k| *k != done.key);
+                    if let Some(wait) = self.posters_failed.failed(done.key, f.lasting, now) {
+                        wake_in(wait);
+                    }
+                }
+            }
+        }
     }
 
     /// Home's featured titles, if it has some.
@@ -3020,7 +2960,8 @@ impl Jellyfin {
         let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
         let mut cards = Vec::new();
         for (c, i) in items.iter().enumerate() {
-            let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { None };
+            let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { Picture::Coming };
+            let (has_poster, poster, loading) = picture.tile();
             let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
             let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
                 (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
@@ -3030,14 +2971,7 @@ impl Jellyfin {
                 _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
             };
             cards.push(HomeCard {
-                tile: PosterTile {
-                    title: name.into(),
-                    subtitle: sub.into(),
-                    has_poster: picture.is_some(),
-                    poster: picture.unwrap_or_default(),
-                    progress: i.progress(),
-                    watched: false,
-                },
+                tile: PosterTile { title: name.into(), subtitle: sub.into(), has_poster, poster, loading, progress: i.progress(), watched: false },
                 x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
                 y: 0.0,
             });
@@ -3077,9 +3011,13 @@ impl Jellyfin {
             ui.set_has_backdrop(false);
             return;
         };
-        let logo = if i.has_logo() { self.picture_of(&i.id, Pic::Logo, HERO_LOGO) } else { None };
-        ui.set_has_hero_logo(logo.is_some());
-        ui.set_hero_logo(logo.unwrap_or_default());
+        let logo = if i.has_logo() { self.picture_of(&i.id, i.logo_tag(), Pic::Logo, HERO_LOGO) } else { Picture::Missing };
+        // While the logo is on its way, neither it nor the title: no title
+        // replaced by a logo a moment later.
+        let (has_logo, logo, logo_coming) = logo.tile();
+        ui.set_has_hero_logo(has_logo);
+        ui.set_hero_logo(logo);
+        ui.set_hero_logo_coming(logo_coming);
         let (title, mut info) = match i.kind {
             Kind::Episode if !i.series_name.is_empty() => {
                 let mut d = vec![full_name(&i)];
@@ -3107,7 +3045,7 @@ impl Jellyfin {
                 Some(id) => self.backdrop_rest.start(slint::TimerMode::SingleShot, BACKDROP_REST, move || {
                     with(|j| {
                         if j.backdrop_wanted.as_deref() == Some(id.as_str()) && j.place() == Place::Library && j.on_home() {
-                            j.page_backdrop(&id);
+                            j.page_backdrop(&i);
                         }
                     })
                 }),
@@ -3119,7 +3057,7 @@ impl Jellyfin {
             self.backdrop_shown = Some(b);
             // Once it is here, the next title's: its turn shows it at once.
             if let Some((at, n)) = shown.filter(|(_, n)| *n > 1) {
-                let next = self.featured().map(|f| f.items[(at + 1) % n].id.clone());
+                let next = self.featured().map(|f| f.items[(at + 1) % n].clone());
                 if let Some(next) = next.filter(|_| self.backdrop_asked.is_none()) {
                     self.page_backdrop(&next);
                 }
@@ -3343,11 +3281,13 @@ impl Jellyfin {
                         (Kind::BoxSet, _) => "Collection".into(),
                         _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
                     };
+                    let (has_poster, poster, loading) = poster.tile();
                     PosterTile {
                         title: i.name.as_str().into(),
                         subtitle: subtitle.into(),
-                        has_poster: poster.is_some(),
-                        poster: poster.unwrap_or_default(),
+                        has_poster,
+                        poster,
+                        loading,
                         progress: i.progress(),
                         watched: i.played(),
                     }
@@ -3437,18 +3377,6 @@ mod tests {
         assert_eq!(id(&[e("1", false, 0), e("2", true, 0)]), Some(("1".into(), false)));
         assert_eq!(id(&[e("1", true, 0), e("2", true, 0)]), Some(("1".into(), true)), "all seen: again");
         assert_eq!(id(&[]), None);
-    }
-
-    #[test]
-    fn posters_fill_their_frame_and_damaged_ones_are_refused() {
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbImage::from_pixel(300, 100, image::Rgb([9, 8, 7])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let p = decode_picture(png.get_ref(), POSTER).unwrap();
-        assert_eq!((p.width(), p.height()), POSTER);
-        let mut thin = std::io::Cursor::new(Vec::new());
-        image::RgbImage::new(1, 8000).write_to(&mut thin, image::ImageFormat::Png).unwrap();
-        assert_eq!(decode_picture(thin.get_ref(), POSTER).unwrap().height(), POSTER.1);
-        assert!(decode_picture(b"not a picture", POSTER).is_err());
     }
 
     #[test]

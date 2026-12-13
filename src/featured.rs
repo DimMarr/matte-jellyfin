@@ -70,10 +70,10 @@ pub fn fetch(api: &Api, store: &LocalStorage) -> Result<Vec<Title>, Error> {
     let items = api.featured(SHOWN)?.items;
     let mut out = Vec::new();
     for item in items.into_iter().filter(|i| i.has_backdrop() && i.production_year.is_some()) {
-        let Some(backdrop) = kept(store, &key(&item.id, "backdrop"), || api.backdrop(&item.id, BACKDROP.0, BACKDROP.1)) else {
+        let Some(backdrop) = kept(store, &key(&item.id, "backdrop"), || api.backdrop(&item.id, item.backdrop_tag(), BACKDROP.0, BACKDROP.1)) else {
             continue;
         };
-        let logo = if item.has_logo() { kept(store, &key(&item.id, "logo"), || api.logo(&item.id, LOGO_WIDTH)) } else { None };
+        let logo = if item.has_logo() { kept(store, &key(&item.id, "logo"), || api.logo(&item.id, item.logo_tag(), LOGO_WIDTH)) } else { None };
         out.push(Title { item, backdrop, logo });
     }
     forget_others(store, |id| out.iter().any(|t| t.item.id == id));

@@ -10,6 +10,8 @@ export struct PosterTile {
     subtitle: string,
     has-poster: bool,
     poster: image,
+    // On its way: the tile stays plain, no placeholder flashing before it.
+    loading: bool,
     progress: float, // 0: not started, or watched
     watched: bool,
 }
@@ -43,7 +45,7 @@ export component Poster {
             source: root.tile.poster;
             image-fit: fill;
         }
-        if !root.tile.has-poster: Icon {
+        if !root.tile.has-poster && !root.tile.loading: Icon {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             data: root.placeholder;

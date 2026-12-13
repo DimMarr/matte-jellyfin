@@ -2321,7 +2321,6 @@ dependencies = [
  "matte-http",
  "matte-sdk",
  "matte-storage",
- "png",
  "serde",
  "serde_json",
  "slint",

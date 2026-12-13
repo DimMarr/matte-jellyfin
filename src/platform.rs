@@ -19,7 +19,7 @@ use slint::platform::software_renderer::{
 };
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -35,14 +35,7 @@ type Job = Box<dyn FnOnce() + Send>;
 static QUIT: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    static APP: Cell<Option<&'static App>> = const { Cell::new(None) };
     static HANDLER: RefCell<Option<Box<dyn FnMut(Event)>>> = const { RefCell::new(None) };
-}
-
-/// The app's connection to the system (after [`install`]), on the UI
-/// thread: for closures given to `slint::invoke_from_event_loop`.
-pub fn app() -> &'static App {
-    APP.with(|a| a.get()).expect("platform::install first")
 }
 
 /// What the app hears: `Open`, `Action`, `Text`, `Visible`, `Stop`, ...
@@ -101,7 +94,6 @@ struct TvPlatform {
 /// component is made; `app` lives as long as the process
 /// (`Box::leak(Box::new(App::connect()?))`).
 pub fn install(app: &'static App) {
-    APP.with(|a| a.set(Some(app)));
     slint::platform::set_platform(Box::new(TvPlatform {
         window: MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer),
         app,
