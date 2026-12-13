@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-13
+
 ### Changed
 
 - Pictures are kept on the box: posters, stills, backdrops and logos
@@ -18,6 +20,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   film placeholder for a moment, and Home's title waits for its logo
   instead of being replaced by it.
 - Pictures that arrive together are drawn together, in one redraw.
+
+### Fixed
+
+- serde_json updated to 1.0.157, which fixes RUSTSEC-2026-0649, 0650 and
+  0659, and serde to 1.0.230, off yanked releases.
 
 ## [0.4.4] - 2026-12-11
 
@@ -206,7 +213,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.1...v0.4.2
