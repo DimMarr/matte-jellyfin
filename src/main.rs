@@ -1009,20 +1009,58 @@ impl Jellyfin {
             return;
         }
         let epoch = self.epoch;
-        let signed_in = self.session.user().is_some();
+        let user = self.session.user().map(|u| u.id.clone());
         std::thread::spawn(move || {
             let r = ask(api);
             later(move |j| {
                 if j.epoch != epoch {
                     return;
                 }
-                if signed_in && matches!(r, Err(Error::Status(401))) {
-                    j.signed_out("Jellyfin: the server signed you out. Sign in again.", true);
-                } else {
-                    then(j, r);
+                match (user, &r) {
+                    // Asked for someone no longer watching: nothing to do.
+                    (Some(id), Err(Error::Status(401))) => {
+                        if j.session.user().is_some_and(|u| u.id == id) {
+                            j.refused(&id);
+                        }
+                    }
+                    _ => then(j, r),
                 }
             });
         });
+    }
+
+    /// The server turned `id`'s token down: they stay listed, to sign in
+    /// again, and "Who's watching?" is shown.
+    fn refused(&mut self, id: &str) {
+        let name = self.session.user().map(|u| u.name.clone()).unwrap_or_default();
+        log::info!("jellyfin: the server refused the token");
+        self.forget();
+        session::on_refused(&mut self.session, id);
+        self.save();
+        self.nav.reset();
+        // Home's rows were this account's.
+        self.app.unpublish(next_up::CHANNEL);
+        next_up::forget(self.app.local_storage());
+        self.app.unpublish(featured::CHANNEL);
+        featured::forget(self.app.local_storage());
+        self.app.flash(format!("Sign in again, {name}"), Tone::Info);
+        self.load_users();
+        self.focus_user(id);
+    }
+
+    /// The card of the user `id` has the focus.
+    fn focus_user(&mut self, id: &str) {
+        let at = self.cards().iter().position(|c| matches!(&c.open, pick::Open::User { id: k, .. } if k == id));
+        self.nav.row = at.unwrap_or(0);
+    }
+
+    /// "Who's watching?" over the library, the last one focused.
+    fn ask_who(&mut self) {
+        self.open_over(Over::Users);
+        self.load_users();
+        if let Some(id) = self.session.server().and_then(|s| s.last_user.clone()) {
+            self.focus_user(&id);
+        }
     }
 
     fn save(&mut self) {
@@ -1068,10 +1106,7 @@ impl Jellyfin {
                 // Asked at launch: the last one used stays under it.
                 match self.session.launch() {
                     Launch::PickServer => self.open_over(Over::Servers),
-                    Launch::PickUser => {
-                        self.open_over(Over::Users);
-                        self.load_users();
-                    }
+                    Launch::PickUser => self.ask_who(),
                     Launch::Ready => {}
                 }
             }
@@ -1089,6 +1124,9 @@ impl Jellyfin {
             |api| api.views(),
             |j, r| match r {
                 Ok(v) => {
+                    if let Some(s) = j.session.server() {
+                        j.not_answering.remove(&s.id);
+                    }
                     if let Some(k) = j.views_key() {
                         views_cache::save(j.app.cache_storage(), &k, &v);
                     }
@@ -1097,6 +1135,8 @@ impl Jellyfin {
                     }
                     j.set_views(v);
                 }
+                // No answer: another server, or this one again.
+                Err(e @ (Error::Network(_) | Error::Certificate)) => j.unreachable(&e),
                 // Search and Account still work; the libraries come back
                 // with the next start.
                 Err(e) if j.views.len() <= 1 => j.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
@@ -1557,10 +1597,17 @@ impl Jellyfin {
     fn not_answering_now(&mut self, id: String, why: String) {
         let title = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
         self.not_answering.insert(id);
-        if self.picker() == Some(Picker::Users) {
+        if self.picker() != Some(Picker::Servers) {
             self.open_over(Over::Servers);
         }
         self.error = Some(format!("{title} is not answering. {why}"));
+    }
+
+    /// The server in use didn't answer (`e`): "Choose your server", with
+    /// why; choosing it again retries.
+    fn unreachable(&mut self, e: &Error) {
+        let id = self.session.server().map(|s| s.id.clone()).unwrap_or_default();
+        self.not_answering_now(id, explain(e));
     }
 
     /// Use the server `id`, as it was left; the one in use stays signed in.
@@ -1570,8 +1617,7 @@ impl Jellyfin {
         self.show_server();
         // Who's watching, when asked and several are signed in.
         if self.session.user().is_some() && self.session.launch() == Launch::PickUser {
-            self.open_over(Over::Users);
-            self.load_users();
+            self.ask_who();
         }
     }
 
@@ -1611,7 +1657,12 @@ impl Jellyfin {
         self.save();
         self.nav.reset();
         match self.session.user() {
-            Some(_) => self.load_views(),
+            // Home's rows too, as after a sign-in.
+            Some(_) => {
+                self.load_views();
+                self.load_section();
+                self.refresh_home_rows();
+            }
             None if self.session.server().is_some() => self.load_users(),
             None => self.discover(),
         }

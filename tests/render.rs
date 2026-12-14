@@ -201,3 +201,42 @@ fn home_comes_first_and_resumes_what_was_left() {
     let (_, log) = render("home-watch", "library-demo home-demo down ok");
     assert!(!log.contains(r#""type":"play""#), "{log}");
 }
+
+#[test]
+fn launch_asks_who_is_watching_when_set() {
+    // Ana and Leo signed in, Leo last: "Who's watching?", Leo focused.
+    let (p, _) = render("launch-ask", "ask-demo");
+    assert_eq!(pixel(&p, 840, 500), LEO, "the centre of Leo's circle");
+    assert_eq!(pixel(&p, LEO_RING.0, LEO_RING.1), FOCUS, "Leo's ring");
+}
+
+#[test]
+fn launch_reopens_the_last_user() {
+    // Not asked: Leo's library, his initial at the top right.
+    let (p, _) = render("launch-last", "reopen-demo");
+    assert_ne!(pixel(&p, 840, 500), LEO, "no picker");
+    assert_eq!(pixel(&p, HEADER_AVATAR.0, HEADER_AVATAR.1), LEO, "Leo's avatar");
+}
+
+#[test]
+fn a_refused_token_asks_to_sign_in_again() {
+    let (p, log) = render("refused", "reopen-demo refused-demo");
+    assert!(log.contains("Sign in again, Leo"), "{log}");
+    // Ana, Leo, Other: Leo's card, in the middle, is focused.
+    assert_eq!(pixel(&p, 866, 500), FOCUS, "Leo's card is focused");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-refused");
+    let kept = std::fs::read_to_string(dir.join("local-storage/private/session")).expect("the session");
+    assert!(kept.contains(r#""name":"Leo""#) && kept.contains(r#""name":"Ana""#), "both kept");
+}
+
+#[test]
+fn an_unreachable_server_is_chosen_again() {
+    // "Choose your server": Living room, then "Enter an address".
+    let (p, _) = render("unreachable", "reopen-demo unreachable-demo");
+    assert_eq!(pixel(&p, 648, 540), FOCUS, "Living room's ring");
+}
+
+/// Leo's ring, his the second of four cards (Ana, Leo, Other, phone).
+const LEO_RING: (u32, u32) = (746, 500);
+/// The centre of the avatar at the top right.
+const HEADER_AVATAR: (u32, u32) = (1792, 78);

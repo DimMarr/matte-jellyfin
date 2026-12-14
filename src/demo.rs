@@ -43,6 +43,27 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar(crate::AVATAR)));
             j.nav.reset();
         }
+        // Ana and Leo signed in, Leo last, then a new start: asked who is
+        // watching, or not.
+        "ask-demo" | "reopen-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
+            for (id, name) in [("u-ana", "Ana"), ("u-leo", "Leo")] {
+                j.session.signed_in(User { id: id.into(), name: name.into(), token: "demo".into(), image_tag: None });
+            }
+            j.session.ask_user = step == "ask-demo";
+            j.codes = true;
+            j.launched();
+        }
+        // The server turned the token of who is watching down.
+        "refused-demo" => {
+            if let Some(id) = j.session.user().map(|u| u.id.clone()) {
+                j.refused(&id);
+            }
+        }
+        // The server in use doesn't answer.
+        "unreachable-demo" => j.unreachable(&matte_http::Error::Network("connection refused".into())),
         // "Use your phone": the code to enter there.
         "code-demo" => {
             j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));

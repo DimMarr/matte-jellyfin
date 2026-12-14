@@ -285,7 +285,6 @@ impl Session {
         }
     }
 
-    #[allow(dead_code)] // For the pickers and the account panel, coming next.
     /// The server turned `user_id`'s token down: they must sign in again.
     pub fn expire(&mut self, user_id: &str) {
         if let Some(u) = self.server_mut().and_then(|s| s.users.iter_mut().find(|u| u.id == user_id)) {
@@ -314,6 +313,13 @@ impl Session {
         }
         store.set_json(KEY, self)
     }
+}
+
+/// The server answered 401 to `user_id`: they stay listed, to sign in
+/// again, and what to show next.
+pub fn on_refused(session: &mut Session, user_id: &str) -> Launch {
+    session.expire(user_id);
+    session.launch()
 }
 
 /// 32 random hexadecimal digits.
@@ -472,6 +478,20 @@ mod tests {
         assert_eq!(token("u1").as_deref(), Some(""), "signed in at \"a\": not sent to \"b\"");
         assert_eq!(token("u2").as_deref(), Some("t"), "signed in at \"b\" already");
         assert_eq!(s.user().map(|u| u.name.as_str()), Some("leo"));
+    }
+
+    #[test]
+    fn a_refused_token_asks_to_sign_in_again() {
+        let mut s = empty();
+        s.add_server(srv("A", "a"));
+        s.signed_in(user("u1", "ana"));
+        s.signed_in(user("u2", "leo"));
+        assert_eq!(on_refused(&mut s, "u2"), Launch::PickUser);
+        assert!(s.user().is_none());
+        let cards = crate::pick::user_cards(s.server().unwrap(), &[], false);
+        let leo = cards.iter().find(|c| c.label == "leo").unwrap();
+        assert_eq!(leo.badge, "Sign in again");
+        assert_eq!(cards.iter().find(|c| c.label == "ana").unwrap().badge, "");
     }
 
     #[test]
