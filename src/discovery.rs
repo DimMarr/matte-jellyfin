@@ -9,6 +9,8 @@ use serde::Deserialize;
 
 const PROBE: &[u8] = b"Who is JellyfinServer?";
 const PORT: u16 = 7359;
+/// Replies are untrusted LAN input: keep at most this many servers.
+const MAX_FOUND: usize = 32;
 
 /// A server that answered the broadcast.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,17 +32,22 @@ struct Reply {
 /// http(s).
 pub fn parse(reply: &[u8]) -> Option<Found> {
     let r: Reply = serde_json::from_slice(reply).ok()?;
+    if r.address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
     let url = r.address.trim_end_matches('/').to_string();
     let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))?;
     let id_ok = r.id.len() == 32 && r.id.bytes().all(|b| b.is_ascii_hexdigit());
-    if rest.is_empty() || !id_ok {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || !id_ok {
         return None;
     }
-    Some(Found { id: r.id, name: r.name, url })
+    Some(Found { id: r.id.to_ascii_lowercase(), name: r.name, url })
 }
 
 /// Broadcasts on the local network and collects the answers for `wait`.
-/// An I/O error is logged and gives no server.
+/// An I/O error is logged and gives no server. Blocks for `wait`: run it off
+/// the UI thread.
 #[allow(dead_code)]
 pub fn search(wait: Duration) -> Vec<Found> {
     let to = SocketAddr::from(([255, 255, 255, 255], PORT));
@@ -70,7 +77,8 @@ pub fn search_at(to: SocketAddr, wait: Duration) -> std::io::Result<Vec<Found>> 
         }
         if !sent_again && now >= resend {
             sent_again = true;
-            socket.send_to(PROBE, to)?;
+            // The first probe went out: a failed resend is not fatal.
+            let _ = socket.send_to(PROBE, to);
         }
         let next = if sent_again { end } else { resend.min(end) };
         let slice = next.saturating_duration_since(now).max(Duration::from_millis(1));
@@ -80,11 +88,15 @@ pub fn search_at(to: SocketAddr, wait: Duration) -> std::io::Result<Vec<Found>> 
                 if let Some(f) = parse(&buf[..n]) {
                     if seen.insert(f.id.clone()) {
                         found.push(f);
+                        if found.len() >= MAX_FOUND {
+                            break;
+                        }
                     }
                 }
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-            Err(e) => return Err(e),
+            Err(e) if found.is_empty() => return Err(e),
+            Err(_) => break,
         }
     }
     Ok(found)
@@ -113,9 +125,22 @@ mod tests {
     #[test]
     fn ignores_bad_replies() {
         let ftp = format!(r#"{{"Address":"ftp://a","Id":"{ID}","Name":"A"}}"#);
+        let with = |addr: &str, id: &str| format!(r#"{{"Address":"{addr}","Id":"{id}","Name":"A"}}"#);
+        let others = [
+            with("http://a", &ID[..31]),
+            with("http://a", &"g".repeat(32)),
+            with("http://", ID),
+            with("http://a b", ID),
+            with("http://u@h", ID),
+        ];
         for bad in [&b"nope"[..], br#"{"Id":"x"}"#, ftp.as_bytes(), b"Who is JellyfinServer?"] {
             assert_eq!(parse(bad), None);
         }
+        for bad in &others {
+            assert_eq!(parse(bad.as_bytes()), None, "{bad}");
+        }
+        let upper = with("http://a", &ID.to_uppercase());
+        assert_eq!(parse(upper.as_bytes()).unwrap().id, ID);
     }
 
     #[test]
