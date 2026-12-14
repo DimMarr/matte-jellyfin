@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn servers_keep_their_sign_in() {
-        let server = |u: &str| Server { url: u.into(), name: u.into() };
-        let user = |n: &str| Some(User { id: "ab".into(), name: n.into(), token: "t".into() });
+        let server = |u: &str| Server { id: String::new(), url: u.into(), name: u.into() };
+        let user = |n: &str| Some(User { id: "ab".into(), name: n.into(), token: "t".into(), image_tag: None });
         // A file from before there were several.
         let mut s: Session = serde_json::from_str(r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();
         s.use_server(server("b"));
@@ -139,8 +139,8 @@ mod tests {
         let store = private_store(&LocalStorage::new(dir.join("local-storage")));
         let mut s = Session::load(&store);
         assert_eq!((s.device_id.len(), &s.server), (32, &None));
-        s.server = Some(Server { url: "http://nas:8096".into(), name: "Den".into() });
-        s.user = Some(User { id: "ab".into(), name: "Ana".into(), token: "t".into() });
+        s.server = Some(Server { id: String::new(), url: "http://nas:8096".into(), name: "Den".into() });
+        s.user = Some(User { id: "ab".into(), name: "Ana".into(), token: "t".into(), image_tag: None });
         s.save(&store).unwrap();
         assert_eq!(std::fs::metadata(store.dir()).unwrap().permissions().mode() & 0o777, 0o700);
         let open = LocalStorage::new(dir.join("open"));

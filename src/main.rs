@@ -2875,6 +2875,7 @@ impl Jellyfin {
             Pic::Primary => format!("{id}@{}x{}", size.0, size.1),
             Pic::Backdrop => format!("{id}#backdrop@{}x{}", size.0, size.1),
             Pic::Logo => format!("{id}#logo"),
+            Pic::Avatar => format!("{id}#avatar@{}x{}", size.0, size.1),
         };
         if let Some(p) = self.posters.get(&key) {
             let p = p.clone();

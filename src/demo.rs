@@ -27,8 +27,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         "library-demo" => {
             j.forget();
             j.session.server = Some(server());
-            j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
-            let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
+            j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: None });
+            let other = Server { id: String::new(), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
             j.session.others = vec![Account { server: other, user: None }];
             let views = vec![
                 View { id: "v1".into(), name: "Films".into(), kind: ViewKind::Films },
@@ -135,11 +135,11 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
 }
 
 fn server() -> Server {
-    Server { url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
+    Server { id: String::new(), url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
 }
 
 fn user(name: &str, has_password: bool) -> PublicUser {
-    PublicUser { name: name.into(), has_password }
+    PublicUser { id: String::new(), name: name.into(), has_password, primary_image_tag: None }
 }
 
 fn library(items: Vec<Item>) -> Library {

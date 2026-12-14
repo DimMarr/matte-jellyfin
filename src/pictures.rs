@@ -31,6 +31,8 @@ pub enum Pic {
     Backdrop,
     /// Kept with its transparency, fitted in the size asked.
     Logo,
+    /// A user's picture: `id` is the user's, a square crop.
+    Avatar,
 }
 
 /// One picture: which, of which title, its tag, and its size in the
@@ -80,6 +82,7 @@ impl Wanted {
             Pic::Primary => 'p',
             Pic::Backdrop => 'b',
             Pic::Logo => 'l',
+            Pic::Avatar => 'a',
         };
         Some(format!("{pic}{}-{tag}-{}x{}", self.id, self.size.0, self.size.1))
     }
@@ -91,12 +94,13 @@ impl Wanted {
             Pic::Primary => api.poster(&self.id, tag, w, h),
             Pic::Backdrop => api.backdrop(&self.id, tag, w, h),
             Pic::Logo => api.logo(&self.id, tag, w),
+            Pic::Avatar => api.avatar(&self.id, tag, w),
         }
     }
 
     fn decode(&self, data: &[u8]) -> Result<Decoded, String> {
         match self.pic {
-            Pic::Primary | Pic::Backdrop => decode_picture(data, self.size).map(Decoded::Rgb),
+            Pic::Primary | Pic::Backdrop | Pic::Avatar => decode_picture(data, self.size).map(Decoded::Rgb),
             Pic::Logo => decode_logo(data, self.size).map(Decoded::Rgba),
         }
     }
@@ -117,6 +121,9 @@ impl Wanted {
                     }
                 }
             }
+        }
+        if self.pic == Pic::Avatar && self.tag.is_none() {
+            return Ok(Err("no picture".into()));
         }
         let data = self.download(api)?;
         let decoded = self.decode(&data);
