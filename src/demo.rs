@@ -62,8 +62,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 j.refused(&id);
             }
         }
-        // The server in use doesn't answer.
-        "unreachable-demo" => j.unreachable(&matte_http::Error::Network("connection refused".into())),
+        // The server in use doesn't answer when its libraries are asked for.
+        "unreachable-demo" => j.views_failed(matte_http::Error::Network("connection refused".into())),
         // "Use your phone": the code to enter there.
         "code-demo" => {
             j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));

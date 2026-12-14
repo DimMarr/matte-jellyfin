@@ -1035,7 +1035,7 @@ impl Jellyfin {
         let name = self.session.user().map(|u| u.name.clone()).unwrap_or_default();
         log::info!("jellyfin: the server refused the token");
         self.forget();
-        session::on_refused(&mut self.session, id);
+        let next = session::on_refused(&mut self.session, id);
         self.save();
         self.nav.reset();
         // Home's rows were this account's.
@@ -1044,8 +1044,14 @@ impl Jellyfin {
         self.app.unpublish(featured::CHANNEL);
         featured::forget(self.app.local_storage());
         self.app.flash(format!("Sign in again, {name}"), Tone::Info);
-        self.load_users();
-        self.focus_user(id);
+        match next {
+            // Asked which server at launch: that first, their card waits.
+            Launch::PickServer => self.open_over(Over::Servers),
+            _ => {
+                self.load_users();
+                self.focus_user(id);
+            }
+        }
     }
 
     /// The card of the user `id` has the focus.
@@ -1123,6 +1129,7 @@ impl Jellyfin {
         self.ask(
             |api| api.views(),
             |j, r| match r {
+                Err(e) => j.views_failed(e),
                 Ok(v) => {
                     if let Some(s) = j.session.server() {
                         j.not_answering.remove(&s.id);
@@ -1135,14 +1142,28 @@ impl Jellyfin {
                     }
                     j.set_views(v);
                 }
-                // No answer: another server, or this one again.
-                Err(e @ (Error::Network(_) | Error::Certificate)) => j.unreachable(&e),
-                // Search and Account still work; the libraries come back
-                // with the next start.
-                Err(e) if j.views.len() <= 1 => j.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
-                Err(e) => log::warn!("jellyfin: libraries: {}", explain(&e)),
             },
         );
+    }
+
+    /// The libraries couldn't be listed.
+    fn views_failed(&mut self, e: Error) {
+        match e {
+            // No answer, nothing to show: another server, or this one again.
+            e @ (Error::Network(_) | Error::Certificate) if self.views.len() <= 1 => self.unreachable(&e),
+            // No answer, but the libraries of last time are on screen: they
+            // stay, and its card says so in the picker.
+            e @ (Error::Network(_) | Error::Certificate) => {
+                if let Some(s) = self.session.server() {
+                    self.not_answering.insert(s.id.clone());
+                }
+                log::warn!("jellyfin: libraries: {}", explain(&e));
+            }
+            // Search and Account still work; the libraries come back
+            // with the next start.
+            e if self.views.len() <= 1 => self.app.notify(format!("Jellyfin couldn't list your libraries. {}", explain(&e)), Tone::Warning),
+            e => log::warn!("jellyfin: libraries: {}", explain(&e)),
+        }
     }
 
     /// Whose libraries: they differ by server and user.
@@ -1597,7 +1618,7 @@ impl Jellyfin {
     fn not_answering_now(&mut self, id: String, why: String) {
         let title = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
         self.not_answering.insert(id);
-        if self.picker() != Some(Picker::Servers) {
+        if self.picker() == Some(Picker::Users) {
             self.open_over(Over::Servers);
         }
         self.error = Some(format!("{title} is not answering. {why}"));
@@ -1607,6 +1628,9 @@ impl Jellyfin {
     /// why; choosing it again retries.
     fn unreachable(&mut self, e: &Error) {
         let id = self.session.server().map(|s| s.id.clone()).unwrap_or_default();
+        if self.picker() != Some(Picker::Servers) {
+            self.open_over(Over::Servers);
+        }
         self.not_answering_now(id, explain(e));
     }
 
@@ -1885,9 +1909,8 @@ impl Jellyfin {
         self.refresh_home_rows();
     }
 
-    /// `missed`: the viewer didn't ask for it, keep it in the
-    /// notifications.
-    fn signed_out(&mut self, why: &str, missed: bool) {
+    /// Who was watching is signed out; `why` is flashed.
+    fn signed_out(&mut self, why: &str) {
         log::info!("jellyfin: signed out");
         self.forget();
         self.session.sign_out();
@@ -1898,11 +1921,7 @@ impl Jellyfin {
         next_up::forget(self.app.local_storage());
         self.app.unpublish(featured::CHANNEL);
         featured::forget(self.app.local_storage());
-        if missed {
-            self.app.notify(why, Tone::Info);
-        } else {
-            self.app.flash(why, Tone::Info);
-        }
+        self.app.flash(why, Tone::Info);
         self.load_users();
     }
 
@@ -1911,7 +1930,7 @@ impl Jellyfin {
         if let (Some(s), Some(u)) = (self.session.server(), self.session.user()) {
             self.revoke(&s.url.clone(), vec![u.clone()]);
         }
-        self.signed_out("Signed out of Jellyfin", false);
+        self.signed_out("Signed out of Jellyfin");
     }
 
     /// The server at `url` forgets the tokens of `users`.

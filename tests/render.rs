@@ -236,6 +236,14 @@ fn an_unreachable_server_is_chosen_again() {
     assert_eq!(pixel(&p, 648, 540), FOCUS, "Living room's ring");
 }
 
+#[test]
+fn an_unreachable_server_keeps_the_cached_library() {
+    // Films and shows known from before: they stay, no picker.
+    let (p, _) = render("unreachable-cached", "library-demo right down unreachable-demo");
+    assert_eq!(pixel(&p, 84, 400), FOCUS, "the focused poster's ring");
+    assert_ne!(pixel(&p, 648, 540), FOCUS, "no server card");
+}
+
 /// Leo's ring, his the second of four cards (Ana, Leo, Other, phone).
 const LEO_RING: (u32, u32) = (746, 500);
 /// The centre of the avatar at the top right.
