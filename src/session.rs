@@ -218,6 +218,20 @@ impl Session {
         self.last_server = Some(id);
     }
 
+    /// A server found on the network answered as `s`. Its reply is
+    /// untrusted: an id saved at another address is that saved server, used
+    /// at its own address and left as it is (its id comes back). Anything
+    /// else is set up as [`Self::add_server`] does.
+    pub fn add_found(&mut self, s: Server) -> Option<String> {
+        let saved = self.servers.iter().find(|k| !s.id.is_empty() && k.id == s.id && k.url != s.url);
+        if let Some(id) = saved.map(|k| k.id.clone()) {
+            self.use_server(&id);
+            return Some(id);
+        }
+        self.add_server(s);
+        None
+    }
+
     /// `dup`, saved at the address server `i` now has, folds into it. Its
     /// users were signed in at that address: they keep their tokens.
     fn merge(&mut self, i: usize, dup: SavedServer) {
@@ -439,6 +453,28 @@ mod tests {
         assert_eq!(s.launch(), Launch::Ready, "one server: nothing to ask");
         s.add_server(srv("B", "b"));
         assert_eq!(s.launch(), Launch::PickServer);
+    }
+
+    #[test]
+    fn a_found_server_never_moves_a_saved_one() {
+        let mut s = empty();
+        s.add_server(srv("X", "a"));
+        s.signed_in(user("u1", "ana"));
+        s.add_server(srv("Y", "b"));
+        // A host on the network claims X's id.
+        assert_eq!(s.add_found(srv("X", "rogue")).as_deref(), Some("X"));
+        assert_eq!(s.servers.len(), 2);
+        assert_eq!(s.servers[0].url, "a", "X stays where it was saved");
+        assert_eq!(s.server().unwrap().id, "X", "and is opened there");
+        assert_eq!(s.user().map(|u| u.token.as_str()), Some("t"), "still signed in");
+        // A new one, or one at its saved address, is set up as typed.
+        assert_eq!(s.add_found(srv("Z", "c")), None);
+        assert_eq!((s.servers.len(), s.server().unwrap().id.as_str()), (3, "Z"));
+        assert_eq!(s.add_found(srv("X", "a")), None);
+        assert_eq!(s.server().unwrap().url, "a");
+        // Only a typed address moves it.
+        s.add_server(srv("X", "d"));
+        assert_eq!(s.server().unwrap().url, "d");
     }
 
     #[test]

@@ -1545,7 +1545,8 @@ impl Jellyfin {
 
     // ----------------------------------------------------------- setup ----
 
-    fn connect(&mut self, typed: &str) {
+    /// Try the address `typed`, or that of a server found `on_lan`.
+    fn connect(&mut self, typed: &str, on_lan: bool) {
         self.typed_server = typed.trim().to_string();
         let candidates = api::candidates(typed);
         if candidates.is_empty() {
@@ -1584,7 +1585,7 @@ impl Jellyfin {
                 }
                 j.busy = false;
                 match (found, last) {
-                    (Some(server), _) => j.connected(server),
+                    (Some(server), _) => j.connected(server, on_lan),
                     (None, Some(e)) => j.not_connected(not_found(&j.typed_server, &e)),
                     (None, None) => {}
                 }
@@ -1592,12 +1593,26 @@ impl Jellyfin {
         });
     }
 
-    fn connected(&mut self, server: Server) {
+    /// A server answered. One found `on_lan` is untrusted: if it
+    /// claims a saved server's id, that one opens at its saved address.
+    /// Only an address typed moves a saved server.
+    fn connected(&mut self, server: Server, on_lan: bool) {
         log::info!("jellyfin: server {} at {}", server.name, server.url);
         self.not_answering.remove(&server.url);
         self.session_changed();
-        self.session.add_server(server);
-        self.show_server();
+        if !on_lan {
+            self.session.add_server(server);
+            return self.show_server();
+        }
+        match self.session.add_found(server) {
+            None => self.show_server(),
+            Some(id) => {
+                log::warn!("jellyfin: a server found on the network claims the id of {id}, saved elsewhere");
+                self.use_server(&id);
+                let title = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
+                self.app.flash(format!("Opened {title} at its saved address"), Tone::Info);
+            }
+        }
     }
 
     /// No server answered at the address tried: a server found is marked,
@@ -2010,7 +2025,7 @@ impl Jellyfin {
     /// The keyboard's text for the address, the user name or the password.
     fn typed(&mut self, what: Typing, text: String) {
         match what {
-            Typing::Server => self.connect(&text),
+            Typing::Server => self.connect(&text, false),
             Typing::User => {
                 self.typed_user = text.trim().to_string();
                 let user = self.typed_user.clone();
@@ -2295,7 +2310,7 @@ impl Jellyfin {
         match self.setup_rows().get(i).map(|r| r.open.clone()).unwrap_or_default() {
             Open::Nothing => {}
             Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
-            Open::Connect(a) => self.connect(&a),
+            Open::Connect(a) => self.connect(&a, false),
             Open::Servers => self.open_over(Over::Servers),
             Open::Users => {
                 self.open_over(Over::Users);
@@ -2381,7 +2396,7 @@ impl Jellyfin {
             }
             pick::Open::Found(url) => {
                 self.trying = Some(url.clone());
-                self.connect(&url);
+                self.connect(&url, true);
             }
             pick::Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
             pick::Open::User { id, signed_in: true, .. } => self.use_user(&id),
