@@ -10,7 +10,7 @@ render() { # render <svg> <width> <height> <png>
     if command -v rsvg-convert >/dev/null 2>&1; then
         rsvg-convert -w "$2" -h "$3" -o "$4" "$1"
     else
-        magick -background none -depth 8 "$1" -resize "${2}x${3}" "$4"
+        magick -background none -density 384 -depth 8 "$1" -resize "${2}x${3}" "$4"
     fi
 }
 
