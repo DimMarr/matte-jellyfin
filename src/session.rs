@@ -202,6 +202,11 @@ impl Session {
         if !s.id.is_empty() && k.id != s.id {
             k.id = s.id;
         }
+        // Tokens are not sent to an address the viewer has not signed in to:
+        // an id answering from elsewhere keeps its users, who sign in again.
+        if k.url != s.url {
+            k.users.iter_mut().for_each(|u| u.token.clear());
+        }
         k.url = s.url;
         k.name = s.name;
         self.last_server = Some(k.id.clone());
@@ -339,6 +344,23 @@ mod tests {
         assert_eq!((s.servers.len(), s.servers[0].url.as_str()), (1, "c"));
         s.add_server(srv("", "c"));
         assert_eq!((s.servers.len(), s.servers[0].id.as_str()), (1, "X"));
+    }
+
+    #[test]
+    fn a_known_id_at_a_new_address_must_sign_in_again() {
+        let mut s = empty();
+        s.add_server(srv("X", "a"));
+        s.signed_in(user("u1", "ana"));
+        s.add_server(srv("X", "c"));
+        assert_eq!((s.servers.len(), s.servers[0].url.as_str()), (1, "c"));
+        assert_eq!(s.servers[0].users.len(), 1);
+        assert!(s.user().is_none());
+        // The same address keeps its sign-in.
+        let mut s = empty();
+        s.add_server(srv("X", "a"));
+        s.signed_in(user("u1", "ana"));
+        s.add_server(srv("X", "a"));
+        assert!(s.user().is_some());
     }
 
     #[test]

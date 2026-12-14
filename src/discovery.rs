@@ -31,18 +31,12 @@ struct Reply {
 pub fn parse(reply: &[u8]) -> Option<Found> {
     let r: Reply = serde_json::from_slice(reply).ok()?;
     let url = r.address.trim_end_matches('/').to_string();
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))?;
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))?;
     let id_ok = r.id.len() == 32 && r.id.bytes().all(|b| b.is_ascii_hexdigit());
     if rest.is_empty() || !id_ok {
         return None;
     }
-    Some(Found {
-        id: r.id,
-        name: r.name,
-        url,
-    })
+    Some(Found { id: r.id, name: r.name, url })
 }
 
 /// Broadcasts on the local network and collects the answers for `wait`.
@@ -89,11 +83,7 @@ pub fn search_at(to: SocketAddr, wait: Duration) -> std::io::Result<Vec<Found>> 
                     }
                 }
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(e) => return Err(e),
         }
     }
@@ -107,9 +97,7 @@ mod tests {
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
     fn reply() -> String {
-        format!(
-            r#"{{"Address":"http://192.168.1.20:8096","Id":"{ID}","Name":"Den","EndpointAddress":null}}"#
-        )
+        format!(r#"{{"Address":"http://192.168.1.20:8096","Id":"{ID}","Name":"Den","EndpointAddress":null}}"#)
     }
 
     #[test]
@@ -125,12 +113,7 @@ mod tests {
     #[test]
     fn ignores_bad_replies() {
         let ftp = format!(r#"{{"Address":"ftp://a","Id":"{ID}","Name":"A"}}"#);
-        for bad in [
-            &b"nope"[..],
-            br#"{"Id":"x"}"#,
-            ftp.as_bytes(),
-            b"Who is JellyfinServer?",
-        ] {
+        for bad in [&b"nope"[..], br#"{"Id":"x"}"#, ftp.as_bytes(), b"Who is JellyfinServer?"] {
             assert_eq!(parse(bad), None);
         }
     }
@@ -139,9 +122,7 @@ mod tests {
     fn finds_a_server_on_loopback() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
         let to = server.local_addr().unwrap();
-        server
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .unwrap();
+        server.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         let body = reply();
         let t = std::thread::spawn(move || {
             let mut buf = [0u8; 64];
