@@ -53,6 +53,15 @@ fn a_saved_server_leads_to_who_is_watching() {
 }
 
 #[test]
+fn back_from_who_is_watching_goes_to_the_servers() {
+    // OK on Living room: its users, none signed in. Back: the servers
+    // again, the first focused, rather than out of the app.
+    let (p, log) = render("server-then-back", "servers-demo ok back");
+    assert!(!log.contains(r#""type":"close""#), "{log}");
+    assert_eq!(pixel(&p, 327, 540), FOCUS, "the first card's ring");
+}
+
+#[test]
 fn who_is_watching_shows_avatars() {
     // Ana has a picture, Leo his initial on his colour.
     let (p, _) = render("users", "users-demo");

@@ -2246,7 +2246,10 @@ impl Jellyfin {
         }
         if place == Place::Pick {
             let items = self.cards().len();
-            return Counts { place, items, footer: !self.pick_footer().is_empty(), over: !self.over.is_empty(), ..Default::default() };
+            // Back from "Who's watching?" shown alone goes to the servers,
+            // when there is another one.
+            let over = !self.over.is_empty() || self.back_to_servers();
+            return Counts { place, items, footer: !self.pick_footer().is_empty(), over, ..Default::default() };
         }
         let buttons = match place {
             Place::Page => self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count(),
@@ -2285,6 +2288,7 @@ impl Jellyfin {
             Effect::Home(r, c) => self.home_open(r, c),
             Effect::Account => self.open_over(Over::Account),
             Effect::Parent if !self.over.is_empty() => self.close_over(),
+            Effect::Parent if self.back_to_servers() => self.open_over(Over::Servers),
             Effect::Parent => {
                 self.pages.pop();
                 self.scroll = 0.0;
@@ -2367,6 +2371,12 @@ impl Jellyfin {
             }
         }
         cards
+    }
+
+    /// "Who's watching?" is in front, over nothing, and another server is
+    /// saved: Back goes to "Choose your server" rather than out.
+    fn back_to_servers(&self) -> bool {
+        self.over.is_empty() && self.picker() == Some(Picker::Users) && self.session.servers.len() > 1
     }
 
     /// The line under the cards: search again, or change the server.
