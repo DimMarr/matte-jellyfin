@@ -10,21 +10,19 @@ pub const SEARCH: &str = "Search";
 /// Posters per row in the library, across the screen's width.
 pub const COLUMNS: usize = 6;
 
-/// What is on screen.
+/// What is on screen. The numbers are ui/main.slint's `place`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Place {
-    /// A list: no server yet, or its users.
-    #[default]
-    Setup,
     /// The sections and the one open: posters.
-    Library,
+    #[default]
+    Library = 1,
     /// A film, a show's seasons or a season's episodes, over the library.
-    Page,
-    /// A list over any of these, closed with Back: the servers, the address
-    /// of one to add, a question, a code to enter on another device.
-    Over,
+    Page = 2,
+    /// A list over any of these, closed with Back: the account, the address
+    /// of a server to add, a question, a code to enter on another device.
+    Over = 3,
     /// Cards in one row, to pick one: servers, users.
-    Pick,
+    Pick = 4,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -455,7 +453,6 @@ impl Nav {
                 }
             }
             Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
-            Action::Back if c.place == Place::Setup => vec![Step::Exit],
             Action::Back | Action::Left if c.place == Place::Over => {
                 self.pop();
                 vec![Step::Do(Effect::Parent)]
@@ -503,14 +500,14 @@ mod tests {
     }
 
     #[test]
-    fn setup_is_a_list_and_back_leaves() {
-        let c = at(Place::Setup, 2);
+    fn a_list_over_is_closed_with_back() {
+        let c = at(Place::Over, 2);
         let mut j = Nav::with(2);
         j.launch();
         j.handle(Action::Down, &c);
         assert!(j.handle(Action::Down, &c).is_empty(), "no wrap");
         assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(1))]);
-        assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
+        assert_eq!(j.handle(Action::Back, &c), vec![Step::Do(Effect::Parent)]);
     }
 
     #[test]

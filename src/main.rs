@@ -51,8 +51,8 @@ use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
 /// shows above and below.
 const ROW: f32 = 96.0;
 const POSTER_ROW: f32 = 452.0;
-/// By `Place`; the pickers (`Place::Pick`) have cards, not rows.
-const LIST_TOP: [f32; 5] = [370.0, 170.0, 430.0, 370.0, 0.0];
+/// By `Place` (0 unused); the pickers (`Place::Pick`) have cards, not rows.
+const LIST_TOP: [f32; 5] = [0.0, 170.0, 430.0, 370.0, 0.0];
 /// Under the search bar.
 const SEARCH_LIST_TOP: f32 = 280.0;
 /// Under a code.
@@ -906,12 +906,9 @@ impl Jellyfin {
         }
     }
 
-    /// An address is asked for: the first server, or one to add.
+    /// An address is asked for: a server to add.
     fn addressing(&self) -> bool {
-        match self.over.last() {
-            Some(o) => matches!(o, Over::Add),
-            None => self.session.server().is_none(),
-        }
+        matches!(self.over.last(), Some(Over::Add))
     }
 
     /// Nothing of the last server or user is shown any more.
@@ -2100,11 +2097,11 @@ impl Jellyfin {
     fn setup_rows(&self) -> Vec<Row> {
         let row = |label: &str, description: &str, icon, open| Row { label: label.into(), description: description.into(), icon, open, ..Default::default() };
         match self.over.last() {
-            Some(Over::Code(_)) => return vec![row("Cancel", "", "chevron-left", Open::Close)],
-            Some(Over::Next(_)) => return vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Code(_)) => vec![row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Next(_)) => vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Sort) => {
                 let now = self.sort();
-                return sort::By::ALL
+                sort::By::ALL
                     .iter()
                     .map(|&by| {
                         let mut r = row(by.label(), "", if by == now.by { "check" } else { "" }, Open::Sort(by));
@@ -2119,7 +2116,7 @@ impl Jellyfin {
                         }
                         r
                     })
-                    .collect();
+                    .collect()
             }
             Some(Over::Ask(q)) => {
                 let (_, _, yes) = self.question(*q);
@@ -2130,7 +2127,7 @@ impl Jellyfin {
                     Question::Remove => ("info", 3),
                 };
                 let yes = Row { tone, ..row(yes, "", icon, Open::Yes(*q)) };
-                return vec![row("Cancel", "", "chevron-left", Open::Close), yes];
+                vec![row("Cancel", "", "chevron-left", Open::Close), yes]
             }
             Some(Over::Account) => {
                 let s = &self.session;
@@ -2140,45 +2137,43 @@ impl Jellyfin {
                     switch: Some(on),
                     ..row(label, if on { "On: asked each time Jellyfin opens" } else { &off }, "", open)
                 };
-                return vec![
+                vec![
                     row("Switch user", "Someone else on this server, or add one", "", Open::Users),
                     row("Switch server", "Another server, or add one", "", Open::Servers),
                     toggle("Ask who's watching at launch", s.ask_user, format!("Off: Jellyfin opens as {user}"), Open::AskUser),
                     toggle("Ask which server at launch", s.ask_server, format!("Off: Jellyfin opens on {server}"), Open::AskServer),
                     Row { value: server.into(), ..row("Server settings", "Rename it, or remove it", "", Open::ServerSettings) },
                     Row { tone: 3, ..row("Sign out", "", "", Open::SignOut) },
-                ];
+                ]
             }
             Some(Over::ServerSettings) => {
                 let s = self.session.server();
                 let own = s.map(|s| s.name.as_str()).unwrap_or_default();
-                return vec![
+                vec![
                     Row { value: s.map(|s| s.title()).unwrap_or_default().into(), ..row("Rename", &format!("Its own name: {own}"), "", Open::Rename) },
                     Row { tone: 3, ..row("Remove this server", "From this box's list, signing everyone out of it", "", Open::Remove) },
-                ];
+                ]
             }
-            Some(Over::Servers | Over::Users) => return vec![],
-            Some(Over::Add) | None => {}
-        }
-        if self.addressing() {
-            let mut rows = Vec::new();
-            // The likeliest slip, one press away.
-            if let Some(a) = self.error.as_ref().and_then(|_| api::usual_port(&self.typed_server)) {
-                rows.push(row(&format!("Try {a}"), "Jellyfin usually answers on port 8096", "restart", Open::Connect(a)));
+            Some(Over::Add) => {
+                let mut rows = Vec::new();
+                // The likeliest slip, one press away.
+                if let Some(a) = self.error.as_ref().and_then(|_| api::usual_port(&self.typed_server)) {
+                    rows.push(row(&format!("Try {a}"), "Jellyfin usually answers on port 8096", "restart", Open::Connect(a)));
+                }
+                rows.push(match self.typed_server.as_str() {
+                    "" => row("Enter the server's address", "Like 192.168.1.20:8096 or jellyfin.example.com", "keyboard", Open::Address),
+                    a => row("Correct the address", a, "keyboard", Open::Address),
+                });
+                rows
             }
-            rows.push(match self.typed_server.as_str() {
-                "" => row("Enter the server's address", "Like 192.168.1.20:8096 or jellyfin.example.com", "keyboard", Open::Address),
-                a => row("Correct the address", a, "keyboard", Open::Address),
-            });
-            return rows;
+            Some(Over::Servers | Over::Users) | None => vec![],
         }
-        Vec::new()
     }
 
     /// Every row of the list in front.
     fn rows(&self) -> Vec<Row> {
         match self.place() {
-            Place::Setup | Place::Over => self.setup_rows(),
+            Place::Over => self.setup_rows(),
             Place::Pick => Vec::new(),
             Place::Library => vec![],
             Place::Page => self.page_rows().into_iter().map(|(r, _)| r).collect(),
@@ -2334,7 +2329,7 @@ impl Jellyfin {
                 self.scroll = 0.0;
             }
             Effect::Open(i) => match self.place() {
-                Place::Setup | Place::Over => self.setup_open(i),
+                Place::Over => self.setup_open(i),
                 Place::Pick => self.pick_open(i),
                 Place::Library => {
                     let item = self.libraries.get(self.nav.section).and_then(|l| l.items.get(i)).cloned();
@@ -3574,18 +3569,10 @@ impl Jellyfin {
                 }
                 empty = self.error.clone().unwrap_or_default();
             }
-            Place::Setup | Place::Over => {
-                match self.session.server().filter(|_| !self.addressing()) {
-                    None => {
-                        title = "Connect to your server".into();
-                        info = "Enter the address you open in a browser to use Jellyfin.".into();
-                    }
-                    Some(s) => {
-                        title = "Who's watching?".into();
-                        let plain = if s.url.starts_with("http://") { " · Not encrypted" } else { "" };
-                        info = format!("{} · {}{plain}", s.name, s.url);
-                    }
-                }
+            // A server to add.
+            Place::Over => {
+                title = "Connect to your server".into();
+                info = "Enter the address you open in a browser to use Jellyfin.".into();
                 empty = match (&self.error, self.busy) {
                     (Some(e), _) => e.clone(),
                     (None, true) if self.addressing() => format!("Connecting to {}…", self.typed_server),
@@ -3646,7 +3633,7 @@ impl Jellyfin {
         ui.set_info(info.into());
         ui.set_overview(overview.into());
         ui.set_empty_text(empty.into());
-        ui.set_error(matches!(place, Place::Setup | Place::Over) && self.error.is_some());
+        ui.set_error(place == Place::Over && self.error.is_some());
         ui.set_step(match self.over.last() {
             Some(Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort) => 0,
             _ if self.addressing() => 1,
@@ -3730,7 +3717,7 @@ impl Jellyfin {
         }
         let rows = self.rows();
         let focus = if place == Place::Library { self.nav.item } else { self.nav.row };
-        let pitch = if matches!(place, Place::Setup | Place::Over) && next.is_none() { SETUP_ROW } else { ROW };
+        let pitch = if place == Place::Over && next.is_none() { SETUP_ROW } else { ROW };
         let scroll = self.scroll_to(focus, rows.len(), pitch, top);
         let first = ((scroll / pitch) as usize).saturating_sub(1);
         let count = ((1080.0 - top) / pitch).ceil() as usize + 3;
