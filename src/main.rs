@@ -1655,7 +1655,7 @@ impl Jellyfin {
         self.session.use_server(id);
         self.show_server();
         // Who's watching, when asked and several are signed in.
-        if self.session.user().is_some() && self.session.launch() == Launch::PickUser {
+        if self.session.user().is_some() && self.session.ask_who() {
             self.ask_who();
         }
     }

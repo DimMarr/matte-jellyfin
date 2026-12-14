@@ -306,15 +306,20 @@ impl Session {
         }
     }
 
+    /// Who is watching is asked: asked to, and several are signed in on
+    /// the server in use.
+    pub fn ask_who(&self) -> bool {
+        self.ask_user && self.server().is_some_and(|s| s.users.iter().filter(|u| !u.token.is_empty()).count() >= 2)
+    }
+
     /// What to show at launch.
     pub fn launch(&self) -> Launch {
         if self.server().is_none() || (self.ask_server && self.servers.len() > 1) {
             return Launch::PickServer;
         }
-        let signed = self.server().map_or(0, |s| s.users.iter().filter(|u| !u.token.is_empty()).count());
         match self.user() {
             None => Launch::PickUser,
-            Some(_) if self.ask_user && signed >= 2 => Launch::PickUser,
+            Some(_) if self.ask_who() => Launch::PickUser,
             Some(_) => Launch::Ready,
         }
     }
@@ -453,6 +458,25 @@ mod tests {
         assert_eq!(s.launch(), Launch::Ready, "one server: nothing to ask");
         s.add_server(srv("B", "b"));
         assert_eq!(s.launch(), Launch::PickServer);
+    }
+
+    #[test]
+    fn who_is_asked_with_both_switches_on() {
+        let mut s = empty();
+        s.add_server(srv("A", "a"));
+        s.signed_in(user("u1", "ana"));
+        s.add_server(srv("B", "b"));
+        (s.ask_server, s.ask_user) = (true, true);
+        assert!(!s.ask_who(), "one user on B");
+        s.signed_in(user("u2", "leo"));
+        s.signed_in(user("u3", "max"));
+        assert_eq!(s.launch(), Launch::PickServer, "the server first");
+        assert!(s.ask_who(), "then who, once B is chosen");
+        s.expire("u2");
+        assert!(!s.ask_who(), "one still signed in");
+        s.ask_user = false;
+        s.signed_in(user("u2", "leo"));
+        assert!(!s.ask_who());
     }
 
     #[test]
