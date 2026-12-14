@@ -1624,6 +1624,7 @@ impl Jellyfin {
     fn connected(&mut self, server: Server, on_lan: bool) {
         log::info!("jellyfin: server {} at {}", server.name, server.url);
         self.not_answering.remove(&server.url);
+        self.not_answering.remove(&server.id);
         self.session_changed();
         if !on_lan {
             self.session.add_server(server);
@@ -1703,10 +1704,24 @@ impl Jellyfin {
                 j.searching = false;
                 // Closed meanwhile: nobody waits for them.
                 if j.picker() == Some(Picker::Servers) {
-                    j.found = found;
+                    j.set_found(found);
                 }
             });
         });
+    }
+
+    /// The servers found are `found`: the focus stays on the card it was
+    /// on (or the footer), wherever it now is.
+    fn set_found(&mut self, found: Vec<Found>) {
+        let before = self.cards();
+        let at = |cards: &[pick::Card], i: usize| cards.get(i).map(|c| c.open.clone());
+        let (row, card) = (at(&before, self.nav.row), at(&before, self.nav.card));
+        self.found = found;
+        let after = self.cards();
+        let find = |o: Option<pick::Open>, or: usize| o.and_then(|o| after.iter().position(|c| c.open == o)).unwrap_or(or);
+        // Not on a card: on the footer, under the cards.
+        self.nav.row = find(row, if self.nav.row >= before.len() { after.len() } else { self.nav.row });
+        self.nav.card = find(card, self.nav.card);
     }
 
     /// The server in use is about to change.

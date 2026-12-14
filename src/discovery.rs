@@ -51,7 +51,7 @@ pub fn parse(reply: &[u8]) -> Option<Found> {
 pub fn search(wait: Duration) -> Vec<Found> {
     let to = SocketAddr::from(([255, 255, 255, 255], PORT));
     search_at(to, wait).unwrap_or_else(|e| {
-        eprintln!("jellyfin: discovery: {e}");
+        log::warn!("jellyfin: discovery: {e}");
         Vec::new()
     })
 }
