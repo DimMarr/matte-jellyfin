@@ -126,13 +126,7 @@ mod tests {
     fn ignores_bad_replies() {
         let ftp = format!(r#"{{"Address":"ftp://a","Id":"{ID}","Name":"A"}}"#);
         let with = |addr: &str, id: &str| format!(r#"{{"Address":"{addr}","Id":"{id}","Name":"A"}}"#);
-        let others = [
-            with("http://a", &ID[..31]),
-            with("http://a", &"g".repeat(32)),
-            with("http://", ID),
-            with("http://a b", ID),
-            with("http://u@h", ID),
-        ];
+        let others = [with("http://a", &ID[..31]), with("http://a", &"g".repeat(32)), with("http://", ID), with("http://a b", ID), with("http://u@h", ID)];
         for bad in [&b"nope"[..], br#"{"Id":"x"}"#, ftp.as_bytes(), b"Who is JellyfinServer?"] {
             assert_eq!(parse(bad), None);
         }
