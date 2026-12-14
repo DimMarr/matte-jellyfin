@@ -125,6 +125,8 @@ export component JellyfinScreen {
     in property <[HomeCard]> home-cards;
     in property <bool> in-content;
     in property <bool> on-bar; // in the content, on the search bar
+    in property <bool> on-avatar;
+    in property <string> initial;
     in property <string> query;
     in property <string> sort-text; // how a library is sorted
     in property <bool> rail; // the letter rail, right of the posters
@@ -207,6 +209,8 @@ export component JellyfinScreen {
         kind: root.section-kind;
         in-content: root.in-content;
         on-bar: root.on-bar;
+        on-avatar: root.on-avatar;
+        initial: root.initial;
         rail: root.rail;
         on-rail: root.on-rail;
         letter: root.letter;

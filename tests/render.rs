@@ -50,12 +50,12 @@ fn the_library_is_a_grid_of_posters() {
 
 #[test]
 fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
-    // Account > Sign out: Cancel is focused.
+    // The avatar > Sign out: Cancel is focused.
     for no in ["ok", "back"] {
-        let (_, log) = render("sign-out-no", &format!("library-demo right right right right down down ok {no}"));
+        let (_, log) = render("sign-out-no", &format!("library-demo right right right right ok down ok {no}"));
         assert!(!log.contains("Signed out"), "{no}: {log}");
     }
-    let (_, log) = render("sign-out-yes", "library-demo right right right right down down ok down ok");
+    let (_, log) = render("sign-out-yes", "library-demo right right right right ok down ok down ok");
     assert!(log.contains("Signed out of Jellyfin"), "{log}");
 }
 

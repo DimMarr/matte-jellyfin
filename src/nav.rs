@@ -4,9 +4,8 @@
 
 use crate::system::{step, Action};
 
-/// The sections after the server's libraries, in the left pane's order.
+/// The section after the server's libraries.
 pub const SEARCH: &str = "Search";
-pub const ACCOUNT: &str = "Account";
 
 /// Posters per row in the library, across the screen's width.
 pub const COLUMNS: usize = 6;
@@ -17,13 +16,15 @@ pub enum Place {
     /// A list: no server yet, or its users.
     #[default]
     Setup,
-    /// The sections and the one open: posters, or rows for the account.
+    /// The sections and the one open: posters.
     Library,
     /// A film, a show's seasons or a season's episodes, over the library.
     Page,
     /// A list over any of these, closed with Back: the servers, the address
     /// of one to add, a question, a code to enter on another device.
     Over,
+    /// Cards in one row, to pick one: servers, users.
+    Pick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -44,6 +45,8 @@ pub struct Counts {
     /// On a page: its first `buttons` rows are its buttons, side by side;
     /// the rest its shelf of seasons, episodes or films, below them.
     pub buttons: usize,
+    /// A picker opened over something: Back closes it.
+    pub over: bool,
 }
 
 /// Rows a held key moves at a time: about a screen.
@@ -63,6 +66,8 @@ pub enum Effect {
     Jump(usize),
     /// OK on Home's card `.1` of row `.0`.
     Home(usize, usize),
+    /// OK on the avatar right of the tabs: the account.
+    Account,
     /// Back on a page or the code: close it.
     Parent,
 }
@@ -81,9 +86,11 @@ pub enum Step {
 /// Focus in Jellyfin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nav {
-    /// The server's libraries, then Search and Account.
+    /// The server's libraries, then Search.
     pub sections: usize,
     pub section: usize,
+    /// On the avatar, right of the last tab.
+    pub on_avatar: bool,
     /// Focus is in the section's content (else on the sections).
     pub in_content: bool,
     /// There, on the bar above the posters: Search's, or a library's
@@ -112,8 +119,9 @@ pub struct Nav {
 impl Default for Nav {
     fn default() -> Self {
         Self {
-            sections: 2,
+            sections: 1,
             section: 0,
+            on_avatar: false,
             in_content: false,
             on_bar: false,
             on_rail: false,
@@ -130,16 +138,12 @@ impl Default for Nav {
 }
 
 impl Nav {
-    /// With `libraries` before Search and Account.
+    /// With `libraries` before Search.
     pub fn with(libraries: usize) -> Self {
-        Self { sections: libraries + 2, ..Self::default() }
+        Self { sections: libraries + 1, ..Self::default() }
     }
 
     pub fn search(&self) -> usize {
-        self.sections - 2
-    }
-
-    pub fn account(&self) -> usize {
         self.sections - 1
     }
 
@@ -196,15 +200,7 @@ impl Nav {
 
     /// Back at the sections (signed in, or out).
     pub fn reset(&mut self) {
-        *self = Self::with(self.sections - 2);
-    }
-
-    fn columns(&self) -> usize {
-        if self.section == self.account() {
-            1
-        } else {
-            COLUMNS
-        }
+        *self = Self::with(self.sections - 1);
     }
 
     fn library(&mut self, action: Action, c: &Counts) -> Vec<Step> {
@@ -213,6 +209,18 @@ impl Nav {
         // The tabs across the top: Left and Right open the next section
         // at once; Down goes into it. Back goes Home, then leaves.
         if !self.in_content {
+            if self.on_avatar {
+                match action {
+                    Action::Left => {
+                        self.on_avatar = false;
+                        return moved;
+                    }
+                    Action::Ok => return vec![Step::Do(Effect::Account)],
+                    // As from the last tab.
+                    Action::Down | Action::Back => self.on_avatar = false,
+                    _ => return vec![],
+                }
+            }
             return match action {
                 Action::Left | Action::Right => {
                     let d = if action == Action::Left { -1 } else { 1 };
@@ -221,6 +229,11 @@ impl Nav {
                             self.section = s;
                             self.item = 0;
                             vec![Step::Do(Effect::Section(s))]
+                        }
+                        // Past the last tab: the avatar.
+                        None if d == 1 => {
+                            self.on_avatar = true;
+                            moved
                         }
                         None => vec![],
                     }
@@ -284,7 +297,7 @@ impl Nav {
                 _ => vec![],
             };
         }
-        let (i, columns) = (self.item, self.columns());
+        let (i, columns) = (self.item, COLUMNS);
         // The row's last poster: the rail is next.
         if let (Action::Right, Some(l)) = (action, c.rail) {
             if i % columns + 1 == columns || i + 1 >= n {
@@ -307,11 +320,7 @@ impl Nav {
         }
         // Above the first row: the bar, else the tabs.
         if action == Action::Up && i < columns {
-            if self.section == self.account() {
-                self.in_content = false;
-            } else {
-                self.on_bar = true;
-            }
+            self.on_bar = true;
             return moved;
         }
         let next = match action {
@@ -386,6 +395,7 @@ impl Nav {
     /// On the sections, the one last open.
     pub fn launch(&mut self) {
         self.in_content = false;
+        self.on_avatar = false;
         self.on_bar = false;
         self.on_rail = false;
         (self.row, self.button, self.card) = (0, 0, 0);
@@ -399,6 +409,27 @@ impl Nav {
         }
         if c.place == Place::Page {
             return self.page(action, c);
+        }
+        if c.place == Place::Pick {
+            return match action {
+                Action::Left | Action::Right => {
+                    let d = if action == Action::Left { -1 } else { 1 };
+                    match step(self.row, c.items, d) {
+                        Some(i) => {
+                            self.row = i;
+                            vec![Step::Moved]
+                        }
+                        None => vec![],
+                    }
+                }
+                Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
+                Action::Back if c.over => {
+                    self.pop();
+                    vec![Step::Do(Effect::Parent)]
+                }
+                Action::Back => vec![Step::Exit],
+                _ => vec![],
+            };
         }
         match action {
             Action::Up | Action::Down => {
@@ -423,14 +454,12 @@ impl Nav {
 
     /// Keep focus valid after the lists change size.
     pub fn clamp(&mut self, c: &Counts) {
-        self.sections = self.sections.max(2);
+        self.sections = self.sections.max(1);
         self.section = self.section.min(self.sections - 1);
         match c.place {
             Place::Library => {
                 self.item = self.item.min(c.items.saturating_sub(1));
-                if self.section == self.account() {
-                    self.on_bar = false;
-                } else if c.items == 0 && self.on_search() {
+                if c.items == 0 && self.on_search() {
                     // Nothing found: the bar keeps the focus.
                     self.on_bar = self.in_content;
                 }
@@ -531,16 +560,16 @@ mod tests {
     }
 
     #[test]
-    fn the_libraries_come_first_then_search_and_account() {
-        let mut j = Nav::with(3);
-        assert_eq!((j.section, j.search(), j.account()), (0, 3, 4), "on the first library");
-        j.section = 4;
+    fn the_libraries_come_first_then_search() {
+        let mut j = Nav::with(2);
+        assert_eq!((j.section, j.search()), (0, 2), "on the first library");
+        j.section = 2;
         j.reset();
-        assert_eq!((j.sections, j.section), (5, 0));
+        assert_eq!((j.sections, j.section), (3, 0));
         assert!(Nav::with(0).on_search(), "no library: Search first");
         let mut j = Nav { section: 9, ..Nav::with(1) };
         j.clamp(&at(Place::Library, 0));
-        assert_eq!(j.section, 2, "a library gone: the last section");
+        assert_eq!(j.section, 1, "a library gone: the last section");
     }
 
     #[test]
@@ -553,9 +582,6 @@ mod tests {
         assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Sort)]);
         j.handle(Action::Down, &c);
         assert_eq!((j.on_bar, j.item), (false, 0));
-        let mut a = Nav { section: 3, in_content: true, ..Nav::with(2) };
-        a.handle(Action::Up, &at(Place::Library, 3));
-        assert!(!a.on_bar, "Account has no bar");
     }
 
     #[test]
@@ -625,16 +651,37 @@ mod tests {
     }
 
     #[test]
-    fn account_is_one_column() {
-        let c = at(Place::Library, 2);
-        let mut j = Nav { section: 3, in_content: true, ..Nav::with(2) };
+    fn pick_is_a_row_of_cards() {
+        let c = at(Place::Pick, 3);
+        let mut j = Nav::with(0);
+        assert_eq!(j.handle(Action::Right, &c), vec![Step::Moved]);
+        j.handle(Action::Right, &c);
+        assert!(j.handle(Action::Right, &c).is_empty(), "no wrap");
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(2))]);
+        j.handle(Action::Left, &c);
+        assert_eq!(j.row, 1);
+        assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
+        let over = Counts { over: true, ..c };
+        assert_eq!(j.handle(Action::Back, &over), vec![Step::Do(Effect::Parent)]);
+    }
+
+    #[test]
+    fn the_avatar_is_right_of_the_last_tab() {
+        let c = at(Place::Library, 4);
+        let mut j = Nav { section: 2, ..Nav::with(2) };
+        assert_eq!(j.handle(Action::Right, &c), vec![Step::Moved]);
+        assert!(j.on_avatar);
         assert!(j.handle(Action::Right, &c).is_empty());
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Account)]);
+        j.handle(Action::Left, &c);
+        assert!(!j.on_avatar);
+        assert_eq!(j.section, 2);
+        j.handle(Action::Right, &c);
         j.handle(Action::Down, &c);
-        assert_eq!(j.item, 1);
-        assert!(j.handle(Action::Left, &c).is_empty());
-        j.handle(Action::Up, &c);
-        j.handle(Action::Up, &c);
-        assert!(!j.in_content, "up from the first row: the tabs");
+        assert!(!j.on_avatar && j.in_content && j.on_bar, "down into Search");
+        let mut b = Nav { section: 2, on_avatar: true, ..Nav::with(2) };
+        assert_eq!(b.handle(Action::Back, &c), vec![Step::Do(Effect::Section(0))]);
+        assert!(!b.on_avatar);
     }
 
     #[test]

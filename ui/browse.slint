@@ -81,6 +81,9 @@ export component BrowseView {
     in property <int> kind; // 0 a library, 1 search, 2 account, 3 Home
     in property <bool> in-content;
     in property <bool> on-bar;
+    // On the avatar right of the tabs, which shows the user's initial.
+    in property <bool> on-avatar;
+    in property <string> initial;
     in property <bool> rail;
     in property <bool> on-rail;
     in property <int> letter;
@@ -420,10 +423,28 @@ export component BrowseView {
         alignment: center;
         for e[i] in root.sections: Tab {
             entry: e;
-            // Search and Account, last, with their icon.
-            with-icon: i >= root.sections.length - 2;
+            // Search, last, with its icon.
+            with-icon: i == root.sections.length - 1;
             current: root.section == i;
-            focused: root.on-tabs && root.section == i;
+            focused: root.on-tabs && !root.on-avatar && root.section == i;
+        }
+    }
+    // The user, right of the tabs.
+    Rectangle {
+        x: root.width - Theme.margin-x - 56px;
+        y: 50px - root.lift;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: Theme.accent;
+        border-width: root.on-tabs && root.on-avatar ? 4px : 0px;
+        border-color: #FFFFFF;
+        Text {
+            text: root.initial;
+            color: #FFFFFF;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
         }
     }
 }
