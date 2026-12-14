@@ -69,15 +69,56 @@ fn the_library_is_a_grid_of_posters() {
     assert_eq!(pixel(&p, 40, 900), GROUND);
 }
 
+/// From Home's tab, past Search: the avatar.
+const AVATAR: &str = "library-demo up right right right right";
+
+#[test]
+fn account_is_the_avatar_at_the_top_right() {
+    // Its ring, above the avatar's top; none on the tabs alone.
+    let (p, _) = render("avatar", AVATAR);
+    assert_eq!(pixel(&p, 1792, 38), FOCUS, "the avatar's ring");
+    let (p, _) = render("no-avatar-ring", "library-demo");
+    assert_ne!(pixel(&p, 1792, 38), FOCUS, "Home's tab is focused, not the avatar");
+    // OK: the Account panel, Switch user focused first.
+    let (p, _) = render("account", &format!("{AVATAR} ok"));
+    assert_eq!(pixel(&p, 1000, 420), FOCUS, "Switch user is focused");
+    assert_ne!(pixel(&p, 1000, 540), FOCUS, "Switch server isn't");
+}
+
+#[test]
+fn asking_who_is_watching_is_saved_at_once() {
+    let (_, _) = render("ask-user", &format!("{AVATAR} ok down down ok"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-ask-user");
+    let kept = std::fs::read_to_string(dir.join("local-storage/private/session")).expect("the session");
+    assert!(kept.contains(r#""ask_user":true"#) && kept.contains(r#""ask_server":false"#), "{kept}");
+}
+
 #[test]
 fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
-    // The avatar > Sign out: Cancel is focused.
+    // The avatar > Sign out, the last row: Cancel is focused.
     for no in ["ok", "back"] {
-        let (_, log) = render("sign-out-no", &format!("library-demo right right right right ok down ok {no}"));
+        let (_, log) = render("sign-out-no", &format!("{AVATAR} ok down down down down down ok {no}"));
         assert!(!log.contains("Signed out"), "{no}: {log}");
     }
-    let (_, log) = render("sign-out-yes", "library-demo right right right right ok down ok down ok");
+    let (_, log) = render("sign-out-yes", &format!("{AVATAR} ok down down down down down ok down ok"));
     assert!(log.contains("Signed out of Jellyfin"), "{log}");
+}
+
+#[test]
+fn renaming_a_server() {
+    // The avatar > Server settings > Rename: the keyboard, with its name.
+    let (_, log) = render("rename", &format!("{AVATAR} ok down down down down ok ok"));
+    let ask = log.lines().find(|l| l.contains(r#""title":"Server name""#)).expect(&log);
+    assert!(ask.contains(r#""initial":"Living room""#) && ask.contains(r#""min_length":0"#), "{ask}");
+}
+
+#[test]
+fn removing_a_server_is_asked_first() {
+    // The avatar > Server settings > Remove this server > Remove.
+    let (_, log) = render("remove-no", &format!("{AVATAR} ok down down down down ok down ok back"));
+    assert!(!log.contains("Server removed"), "{log}");
+    let (_, log) = render("remove-yes", &format!("{AVATAR} ok down down down down ok down ok down ok"));
+    assert!(log.contains("Server removed"), "{log}");
 }
 
 #[test]

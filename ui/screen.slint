@@ -7,7 +7,7 @@ import { NavEntry, SettingRow } from "@matte/types.slint";
 import { Icon, ListRow } from "@matte/components.slint";
 import { PosterTile, Poster } from "poster.slint";
 import { PageButton, PageView } from "page.slint";
-import { HomeHead, HomeCard, BrowseView } from "browse.slint";
+import { HomeHead, HomeCard, BrowseView, Avatar } from "browse.slint";
 
 export { PosterTile, PageButton, HomeHead, HomeCard }
 
@@ -120,13 +120,21 @@ export component JellyfinScreen {
     in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
     in property <[NavEntry]> sections;
     in property <int> section;
-    in property <int> section-kind; // 0 a library, 1 search, 2 account, 3 Home
+    in property <int> section-kind; // 0 a library, 1 search, 3 Home
     in property <[HomeHead]> home-heads;
     in property <[HomeCard]> home-cards;
     in property <bool> in-content;
     in property <bool> on-bar; // in the content, on the search bar
     in property <bool> on-avatar;
-    in property <string> initial;
+    // The signed-in user: see browse.slint's. On the Account panel too
+    // (`account`), at its size there.
+    in property <bool> account;
+    in property <image> avatar-picture;
+    in property <bool> avatar-has-picture;
+    in property <string> avatar-initial;
+    in property <color> avatar-color;
+    in property <string> avatar-name;
+    in property <string> avatar-server;
     in property <string> query;
     in property <string> sort-text; // how a library is sorted
     in property <bool> rail; // the letter rail, right of the posters
@@ -210,7 +218,12 @@ export component JellyfinScreen {
         in-content: root.in-content;
         on-bar: root.on-bar;
         on-avatar: root.on-avatar;
-        initial: root.initial;
+        avatar-picture: root.avatar-picture;
+        avatar-has-picture: root.avatar-has-picture;
+        avatar-initial: root.avatar-initial;
+        avatar-color: root.avatar-color;
+        avatar-name: root.avatar-name;
+        avatar-server: root.avatar-server;
         rail: root.rail;
         on-rail: root.on-rail;
         letter: root.letter;
@@ -222,7 +235,6 @@ export component JellyfinScreen {
         tiles: root.tiles;
         home-heads: root.home-heads;
         home-cards: root.home-cards;
-        rows: root.rows;
         scroll: root.scroll;
         title: root.title;
         info: root.info;
@@ -376,10 +388,22 @@ export component JellyfinScreen {
         }
     }
 
-    Text {
+    // The Account panel: the user's picture left of their name.
+    property <length> panel-avatar: 112px;
+    property <length> heading-x: root.left + (root.place == 3 && root.account ? root.panel-avatar + 32px : 0px);
+    if root.place == 3 && root.account: Avatar {
         x: root.left;
+        y: 186px;
+        width: root.panel-avatar;
+        picture: root.avatar-picture;
+        has-picture: root.avatar-has-picture;
+        initial: root.avatar-initial;
+        color: root.avatar-color;
+    }
+    Text {
+        x: root.heading-x;
         y: root.up-next ? 206px : root.setup ? 196px : root.place == 1 ? 88px : Theme.margin-y + 64px;
-        width: root.list-width;
+        width: root.list-width - (root.heading-x - root.left);
         visible: root.place != 1 && root.place != 2;
         text: root.title;
         overflow: elide;
@@ -389,10 +413,10 @@ export component JellyfinScreen {
         font-weight: 600;
     }
     Text {
-        x: root.left;
+        x: root.heading-x;
         height: root.setup ? 128px : 32px;
         y: root.up-next ? 282px : root.setup ? 278px : root.place == 1 ? 140px : Theme.margin-y + 140px;
-        width: root.list-width;
+        width: root.list-width - (root.heading-x - root.left);
         visible: root.place != 1 && root.place != 2;
         text: root.info;
         wrap: root.setup ? word-wrap : no-wrap;
@@ -435,6 +459,7 @@ export component JellyfinScreen {
             icon: r.icon;
             kind: r.kind;
             tone: r.tone;
+            on: r.on;
             focused: root.active && root.focus-index == root.first + i;
         }
         if !root.setup && root.place == 3 && root.empty-text != "": Text {

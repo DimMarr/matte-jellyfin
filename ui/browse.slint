@@ -1,19 +1,19 @@
 // Browsing the server: a bar of tabs across the top (Home, the server's
-// libraries, Search, Account) over what the focused one holds.
+// libraries, Search) over what the focused one holds, and the signed-in
+// user's avatar at the top right, which opens the Account panel.
 //
 // - Home: as the system's, the films and shows last added take turns
 //   full screen above Watch, and Next up runs along the bottom.
 // - A library or Search: posters across the screen's width, under a sort
 //   button or the search field. The tab bar scrolls away with them and
 //   comes back at the top.
-// - Account: a column of rows.
 //
 // Rust places Home's cards and says how far things are scrolled (main.rs,
 // GRID_* and HOME_*): the geometry here must match.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { NavEntry, SettingRow } from "@matte/types.slint";
-import { Icon, ListRow } from "@matte/components.slint";
+import { NavEntry } from "@matte/types.slint";
+import { Icon } from "@matte/components.slint";
 import { PosterTile, Poster } from "poster.slint";
 
 // A shelf's name on Home, in the shelves' coordinates.
@@ -27,6 +27,49 @@ export struct HomeCard {
     tile: PosterTile,
     x: length,
     y: length,
+}
+
+// A user: their picture in a circle, or their initial on their colour; a
+// white ring around it when focused.
+export component Avatar {
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> initial;
+    in property <color> color;
+    in property <bool> focused;
+    width: 64px;
+    height: self.width;
+    Rectangle {
+        border-radius: self.width / 2;
+        clip: true;
+        background: root.color;
+        if root.has-picture: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.picture;
+            image-fit: cover;
+        }
+        if !root.has-picture: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.initial;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: root.width * 0.45;
+            font-weight: 700;
+        }
+    }
+    if root.focused: Rectangle {
+        x: -10px;
+        y: -10px;
+        width: root.width + 20px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 4px;
+        border-color: Theme.focus;
+    }
 }
 
 // A tab: white when focused, a soft pill for the one open.
@@ -78,12 +121,19 @@ export component BrowseView {
     in property <image> logo-small;
     in property <[NavEntry]> sections;
     in property <int> section;
-    in property <int> kind; // 0 a library, 1 search, 2 account, 3 Home
+    in property <int> kind; // 0 a library, 1 search, 3 Home
     in property <bool> in-content;
     in property <bool> on-bar;
-    // On the avatar right of the tabs, which shows the user's initial.
+    // The signed-in user, at the top right: focused (right of the tabs),
+    // their picture or initial on their colour, their name and the
+    // server's.
     in property <bool> on-avatar;
-    in property <string> initial;
+    in property <image> avatar-picture;
+    in property <bool> avatar-has-picture;
+    in property <string> avatar-initial;
+    in property <color> avatar-color;
+    in property <string> avatar-name;
+    in property <string> avatar-server;
     in property <bool> rail;
     in property <bool> on-rail;
     in property <int> letter;
@@ -95,7 +145,6 @@ export component BrowseView {
     in property <[PosterTile]> tiles;
     in property <[HomeHead]> home-heads;
     in property <[HomeCard]> home-cards;
-    in property <[SettingRow]> rows;
     in property <length> scroll;
     // Home: the focused title, over its backdrop.
     in property <string> title;
@@ -373,29 +422,7 @@ export component BrowseView {
         }
     }
 
-    // Account: a column of rows under the tabs.
-    if root.kind == 2: Rectangle {
-        x: (root.width - 1000px) / 2 - 24px;
-        y: 170px;
-        width: 1048px;
-        height: root.height - self.y;
-        clip: true;
-        for r[i] in root.rows: ListRow {
-            x: 24px;
-            y: 24px + (root.first + i) * 104px;
-            width: 1000px;
-            height: 88px;
-            label: r.label;
-            value: r.value;
-            description: r.description;
-            icon: r.icon;
-            kind: r.kind;
-            tone: r.tone;
-            focused: root.active && root.in-content && root.focus-index == root.first + i;
-        }
-    }
-
-    if root.empty-text != "" && root.kind != 2: Text {
+    if root.empty-text != "": Text {
         x: Theme.margin-x;
         y: root.home ? root.next-up-top : root.grid-top + 10px - root.lift;
         width: 1200px;
@@ -414,10 +441,15 @@ export component BrowseView {
         height: 52px;
         source: root.logo-small;
     }
+    // The user: name and server right-aligned, left of the avatar.
+    property <length> avatar-x: root.width - Theme.margin-x - 64px;
+    property <length> names-width: min(300px, max(name.preferred-width, server.preferred-width));
+    // As wide on the left, so the tabs stay centred and never reach it.
+    property <length> tabs-inset: Theme.margin-x + 64px + 20px + root.names-width + 24px;
     HorizontalLayout {
-        x: Theme.margin-x + 80px;
+        x: root.tabs-inset;
         y: 50px - root.lift;
-        width: root.width - 2 * Theme.margin-x - 160px;
+        width: root.width - 2 * root.tabs-inset;
         height: 56px;
         spacing: 8px;
         alignment: center;
@@ -429,22 +461,38 @@ export component BrowseView {
             focused: root.on-tabs && !root.on-avatar && root.section == i;
         }
     }
-    // The user, right of the tabs.
-    Rectangle {
-        x: root.width - Theme.margin-x - 56px;
-        y: 50px - root.lift;
-        width: 56px;
-        height: 56px;
-        border-radius: 28px;
-        background: Theme.accent;
-        border-width: root.on-tabs && root.on-avatar ? 4px : 0px;
-        border-color: #FFFFFF;
-        Text {
-            text: root.initial;
-            color: #FFFFFF;
-            font-family: Theme.ui-font;
-            font-size: 26px;
-            font-weight: 600;
-        }
+    name := Text {
+        x: root.avatar-x - 20px - self.width;
+        y: 46px - root.lift + 2px;
+        width: root.names-width;
+        horizontal-alignment: right;
+        text: root.avatar-name;
+        overflow: elide;
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+        font-weight: 600;
+    }
+    server := Text {
+        x: root.avatar-x - 20px - self.width;
+        y: 46px - root.lift + 34px;
+        width: root.names-width;
+        horizontal-alignment: right;
+        text: root.avatar-server;
+        overflow: elide;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+        font-weight: 500;
+    }
+    Avatar {
+        x: root.avatar-x;
+        y: 46px - root.lift;
+        width: 64px;
+        picture: root.avatar-picture;
+        has-picture: root.avatar-has-picture;
+        initial: root.avatar-initial;
+        color: root.avatar-color;
+        focused: root.on-tabs && root.on-avatar;
     }
 }

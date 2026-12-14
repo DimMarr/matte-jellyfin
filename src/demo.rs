@@ -40,7 +40,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.users = vec![ana, PublicUser { id: "u-leo".into(), ..user("Leo", false) }];
             j.codes = true;
             let (w, h) = crate::AVATAR;
-            j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar()));
+            j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar(crate::AVATAR)));
             j.nav.reset();
         }
         // "Use your phone": the code to enter there.
@@ -54,7 +54,11 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             let other = Server { id: String::new(), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
             j.session.add_server(other);
             j.session.add_server(server());
-            j.session.signed_in(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: None });
+            j.session.signed_in(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: Some("demo".into()) });
+            // Her picture, at the top right and on the Account panel.
+            for (w, h) in [crate::AVATAR_HEADER, crate::AVATAR_PANEL] {
+                j.posters.insert(format!("a1#avatar@{w}x{h}"), Some(avatar((w, h))));
+            }
             let views = vec![
                 View { id: "v1".into(), name: "Films".into(), kind: ViewKind::Films },
                 View { id: "v2".into(), name: "Shows".into(), kind: ViewKind::Shows },
@@ -327,8 +331,7 @@ fn still() -> slint::Image {
 }
 
 /// A user's picture: a warm face-like disc on a cool ground.
-fn avatar() -> slint::Image {
-    let (w, h) = crate::AVATAR;
+fn avatar((w, h): (u32, u32)) -> slint::Image {
     let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
     for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i as u32 % w) as f32 / w as f32 - 0.5, (i as u32 / w) as f32 / h as f32);

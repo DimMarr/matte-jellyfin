@@ -252,7 +252,6 @@ impl Session {
         gone.users
     }
 
-    #[allow(dead_code)] // For the pickers and the account panel, coming next.
     /// Call the server in use `label`; empty goes back to its own name.
     pub fn rename(&mut self, label: &str) {
         let label = label.trim();

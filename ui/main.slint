@@ -28,7 +28,15 @@ export component JellyfinWindow inherits Window {
     in property <bool> in-content;
     in property <bool> on-bar;
     in property <bool> on-avatar;
-    in property <string> initial;
+    // The signed-in user: see browse.slint's. On the Account panel too
+    // (`account`), at its size there.
+    in property <bool> account;
+    in property <image> avatar-picture;
+    in property <bool> avatar-has-picture;
+    in property <string> avatar-initial;
+    in property <color> avatar-color;
+    in property <string> avatar-name;
+    in property <string> avatar-server;
     in property <bool> rail;
     in property <bool> on-rail;
     in property <int> letter;
@@ -103,7 +111,13 @@ export component JellyfinWindow inherits Window {
         in-content: root.in-content;
         on-bar: root.on-bar;
         on-avatar: root.on-avatar;
-        initial: root.initial;
+        avatar-picture: root.avatar-picture;
+        avatar-has-picture: root.avatar-has-picture;
+        avatar-initial: root.avatar-initial;
+        avatar-color: root.avatar-color;
+        avatar-name: root.avatar-name;
+        avatar-server: root.avatar-server;
+        account: root.account;
         rail: root.rail;
         on-rail: root.on-rail;
         letter: root.letter;
