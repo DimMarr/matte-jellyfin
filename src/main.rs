@@ -987,6 +987,8 @@ impl Jellyfin {
             // Screenshots and tests never reach a server: the script's
             // made-up data stands in (`demo`).
             log::info!("jellyfin: headless, no request to {}", api.url);
+            // Nothing will answer: nothing is waited for.
+            self.busy = false;
             return;
         }
         let epoch = self.epoch;
@@ -1619,9 +1621,10 @@ impl Jellyfin {
     fn close_over(&mut self) {
         match self.over.pop() {
             // Whatever was being tried is of no use any more.
-            Some(Over::Add) => {
+            Some(Over::Add | Over::Servers | Over::Users) => {
                 self.attempt += 1;
                 self.busy = false;
+                self.trying = None;
             }
             // Cancelled, or started.
             Some(Over::Next(_)) => self.ticker.stop(),
@@ -2240,8 +2243,8 @@ impl Jellyfin {
                 self.use_server(&id);
             }
             pick::Open::Found(url) => {
+                self.trying = Some(url.clone());
                 self.connect(&url);
-                self.trying = Some(url);
             }
             pick::Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
             pick::Open::User { id, signed_in: true, .. } => self.use_user(&id),

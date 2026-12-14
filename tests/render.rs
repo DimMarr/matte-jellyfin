@@ -45,6 +45,14 @@ fn servers_are_cards_and_the_address_is_last() {
 }
 
 #[test]
+fn a_saved_server_leads_to_who_is_watching() {
+    // OK on Living room: its users (none answer headless), then OK on
+    // "Other" asks for a user name.
+    let (_, log) = render("server-then-user", "servers-demo ok ok");
+    assert!(log.contains(r#""title":"User name""#), "{log}");
+}
+
+#[test]
 fn who_is_watching_shows_avatars() {
     // Ana has a picture, Leo his initial on his colour.
     let (p, _) = render("users", "users-demo");

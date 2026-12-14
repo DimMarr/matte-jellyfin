@@ -91,13 +91,10 @@ pub fn server_cards(session: &Session, found: &[Found]) -> Vec<Card> {
         .map(|s| {
             let mut c = Card::new(SERVER, s.title(), Open::Saved(s.id.clone()));
             c.detail = address(&s.url);
-            if let Some(f) = found.iter().find(|f| known(f, s)) {
+            // Only a badge: a reply from the network never changes where a
+            // saved server is reached (a LAN reply is untrusted).
+            if found.iter().any(|f| known(f, s)) {
                 c.badge = "found".into();
-                // Moved: tried at its new address, which `add_server`
-                // merges (its users sign in again there).
-                if f.url != s.url {
-                    c.open = Open::Found(f.url.clone());
-                }
             }
             c
         })
@@ -176,16 +173,20 @@ mod tests {
         let cards = server_cards(&session(), &found);
         let shown: Vec<(&str, &str, &str)> = cards.iter().map(|c| (c.label.as_str(), c.detail.as_str(), c.badge.as_str())).collect();
         assert_eq!(shown, [("Living room", "192.168.1.20:8096", "found"), ("NAS", "nas.local:8096", ""), ("Enter an address", "", "")]);
-        assert_eq!(cards[0].open, Open::Saved("a".repeat(32)));
+        assert_eq!(cards[0].open, Open::Saved("a".repeat(32)), "its saved address, not the reply's");
         assert_eq!(cards[1].open, Open::Found("http://nas.local:8096".into()));
         assert_eq!((cards[1].kind, cards[2].kind, cards[2].open.clone()), (SERVER, ADD, Open::Address));
     }
 
     #[test]
-    fn a_saved_server_found_elsewhere_is_tried_there() {
-        let cards = server_cards(&session(), &[found('a', "http://192.168.1.30:8096", "Living room")]);
-        assert_eq!((cards.len(), cards[0].badge.as_str()), (2, "found"));
-        assert_eq!(cards[0].open, Open::Found("http://192.168.1.30:8096".into()));
+    fn a_saved_server_found_elsewhere_keeps_its_address() {
+        let mut session = Session::empty();
+        session.add_server(Server { id: "x".repeat(32), url: "https://a".into(), name: "A".into() });
+        let cards = server_cards(&session, &[found('x', "http://b", "Not A")]);
+        assert_eq!(cards.len(), 2, "not listed again");
+        assert_eq!((cards[0].badge.as_str(), cards[0].detail.as_str()), ("found", "a"));
+        assert_eq!(cards[0].open, Open::Saved("x".repeat(32)));
+        assert_eq!(cards[1].kind, ADD);
     }
 
     #[test]
