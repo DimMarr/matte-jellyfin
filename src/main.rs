@@ -11,6 +11,7 @@
 
 mod api;
 mod demo;
+mod discovery;
 mod featured;
 mod nav;
 mod next_up;
