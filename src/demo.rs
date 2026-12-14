@@ -3,7 +3,7 @@
 //! steps the SDK hands over (`App::on_script_step`). Never a real server:
 //! headless runs make no request (`Jellyfin::ask`).
 
-use crate::api::{Account, Item, PublicUser, Server, User, View, ViewKind};
+use crate::api::{Item, PublicUser, Server, User, View, ViewKind};
 use crate::{Jellyfin, Library};
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 
@@ -13,8 +13,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // A server found, its users to choose from.
         "server-demo" => {
             j.forget();
-            j.session.server = Some(server());
-            j.session.user = None;
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
             j.users = vec![user("Ana", true), user("Leo", false)];
             j.codes = true;
             j.nav.reset();
@@ -26,10 +26,11 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // Signed in: films and shows, some with posters, some watched.
         "library-demo" => {
             j.forget();
-            j.session.server = Some(server());
-            j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: None });
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
             let other = Server { id: String::new(), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
-            j.session.others = vec![Account { server: other, user: None }];
+            j.session.add_server(other);
+            j.session.add_server(server());
+            j.session.signed_in(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: None });
             let views = vec![
                 View { id: "v1".into(), name: "Films".into(), kind: ViewKind::Films },
                 View { id: "v2".into(), name: "Shows".into(), kind: ViewKind::Shows },

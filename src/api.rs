@@ -29,27 +29,6 @@ pub const PAGE: usize = 100;
 /// Seasons of a show, episodes of a season: one request, at most this many.
 const MAX_CHILDREN: usize = 1000;
 
-/// What is kept between boots: where the server is and the access token
-/// it gave. Never the password.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Session {
-    /// This box, for the server's list of devices: random, made once.
-    pub device_id: String,
-    /// "http://nas:8096", without a final slash.
-    pub server: Option<Server>,
-    pub user: Option<User>,
-    /// The other servers set up, each with who is signed in there.
-    #[serde(default)]
-    pub others: Vec<Account>,
-}
-
-/// A server set up, not the one in use.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Account {
-    pub server: Server,
-    pub user: Option<User>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Server {
     /// The server's own id; empty in sessions saved before it was kept.
@@ -73,12 +52,6 @@ pub struct User {
 impl std::fmt::Debug for User {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "User({})", self.name)
-    }
-}
-
-impl std::fmt::Debug for Session {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Session({:?}, {:?})", self.server, self.user)
     }
 }
 

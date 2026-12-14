@@ -28,10 +28,11 @@ mod views_cache;
 
 slint::include_modules!();
 
-use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User, View, ViewKind};
+use api::{Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, ACCOUNT, COLUMNS, SEARCH};
 use pictures::{Decoded, Failures, Pic, Wanted, Workers};
+use session::{SavedServer, Session};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -822,14 +823,14 @@ impl Jellyfin {
     }
 
     fn api(&self) -> Option<Api> {
-        let s = self.session.server.as_ref()?;
-        Some(Api::new(self.http.clone(), &s.url, &self.session.device_id, self.session.user.clone()))
+        let s = self.session.server()?;
+        Some(Api::new(self.http.clone(), &s.url, &self.session.device_id, self.session.user().cloned()))
     }
 
     fn place(&self) -> Place {
         if !self.over.is_empty() {
             Place::Over
-        } else if self.session.server.is_none() || self.session.user.is_none() {
+        } else if self.session.server().is_none() || self.session.user().is_none() {
             Place::Setup
         } else if self.pages.is_empty() {
             Place::Library
@@ -849,7 +850,7 @@ impl Jellyfin {
     fn addressing(&self) -> bool {
         match self.over.last() {
             Some(o) => matches!(o, Over::Add),
-            None => self.session.server.is_none(),
+            None => self.session.server().is_none(),
         }
     }
 
@@ -946,7 +947,7 @@ impl Jellyfin {
             return;
         }
         let epoch = self.epoch;
-        let signed_in = self.session.user.is_some();
+        let signed_in = self.session.user().is_some();
         std::thread::spawn(move || {
             let r = ask(api);
             later(move |j| {
@@ -996,7 +997,7 @@ impl Jellyfin {
         self.query.clear();
         self.nav.launch();
         match self.place() {
-            Place::Setup if self.session.server.is_some() => self.load_users(),
+            Place::Setup if self.session.server().is_some() => self.load_users(),
             Place::Setup => {}
             _ => {
                 self.load_views();
@@ -1035,7 +1036,7 @@ impl Jellyfin {
 
     /// Whose libraries: they differ by server and user.
     fn views_key(&self) -> Option<String> {
-        Some(format!("{} {}", self.session.server.as_ref()?.url, self.session.user.as_ref()?.id))
+        Some(format!("{} {}", self.session.server()?.url, self.session.user()?.id))
     }
 
     /// The sections become `views`, then Search and Account. What was
@@ -1148,7 +1149,7 @@ impl Jellyfin {
 
     /// Home's rows again; what it shows stays until they come.
     fn load_home(&mut self) {
-        if self.session.user.is_none() {
+        if self.session.user().is_none() {
             return;
         }
         if self.home.loading {
@@ -1461,25 +1462,32 @@ impl Jellyfin {
 
     fn connected(&mut self, server: Server) {
         log::info!("jellyfin: server {} at {}", server.name, server.url);
-        self.use_server(server);
+        self.session_changed();
+        self.session.add_server(server);
+        self.show_server();
     }
 
-    /// Use `server`, as it was left; the one in use stays signed in.
-    fn use_server(&mut self, server: Server) {
+    /// Use the server `id`, as it was left; the one in use stays signed in.
+    fn use_server(&mut self, id: &str) {
+        self.session_changed();
+        self.session.use_server(id);
+        self.show_server();
+    }
+
+    /// The server in use is about to change.
+    fn session_changed(&mut self) {
         self.forget();
         self.typed_server.clear();
         self.typed_user.clear();
-        self.session.use_server(server);
-        self.show_server();
     }
 
     /// The server in use changed: its library, or who is watching.
     fn show_server(&mut self) {
         self.save();
         self.nav.reset();
-        match self.session.user {
+        match self.session.user() {
             Some(_) => self.load_views(),
-            None if self.session.server.is_some() => self.load_users(),
+            None if self.session.server().is_some() => self.load_users(),
             None => {}
         }
     }
@@ -1526,8 +1534,8 @@ impl Jellyfin {
     /// What a question asks, and what its button says.
     fn question(&self, q: Question) -> (String, String, &'static str) {
         let s = &self.session;
-        let user = s.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
-        let server = s.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
+        let user = s.user().map(|u| u.name.as_str()).unwrap_or_default();
+        let server = s.server().map(|s| s.title()).unwrap_or_default();
         match q {
             Question::SignOut => (
                 format!("Sign out {user}?"),
@@ -1675,7 +1683,7 @@ impl Jellyfin {
     fn signed_in(&mut self, user: User) {
         log::info!("jellyfin: signed in");
         self.forget();
-        self.session.user = Some(user);
+        self.session.signed_in(user);
         self.save();
         self.nav = Nav::default();
         self.load_views();
@@ -1688,7 +1696,7 @@ impl Jellyfin {
     fn signed_out(&mut self, why: &str, missed: bool) {
         log::info!("jellyfin: signed out");
         self.forget();
-        self.session.user = None;
+        self.session.sign_out();
         self.save();
         self.nav.reset();
         // Home's rows were this account's.
@@ -1712,7 +1720,7 @@ impl Jellyfin {
 
     /// The server in use forgets our token.
     fn revoke(&self) {
-        if self.session.user.is_none() {
+        if self.session.user().is_none() {
             return;
         }
         if let Some(api) = self.api().filter(|_| !system::headless()) {
@@ -1841,18 +1849,19 @@ impl Jellyfin {
                 return vec![row("Cancel", "", "chevron-left", Open::Close), yes];
             }
             Some(Over::Servers) => {
-                let about = |s: &Server, u: &Option<User>| match u {
+                let about = |s: &SavedServer, u: Option<&User>| match u {
                     Some(u) => format!("{} · {}", u.name, s.url),
                     None => format!("Not signed in · {}", s.url),
                 };
                 let mut rows = Vec::new();
-                if let Some(s) = &self.session.server {
-                    let mut r = row(&s.name, &about(s, &self.session.user), "check", Open::Close);
+                let in_use = self.session.server().map(|s| s.id.as_str());
+                if let Some(s) = self.session.server() {
+                    let mut r = row(s.title(), &about(s, self.session.user()), "check", Open::Close);
                     r.value = "In use".into();
                     rows.push(r);
                 }
-                for (i, a) in self.session.others.iter().enumerate() {
-                    rows.push(row(&a.server.name, &about(&a.server, &a.user), "ethernet", Open::Switch(i)));
+                for (i, a) in self.session.servers.iter().enumerate().filter(|(_, a)| in_use != Some(a.id.as_str())) {
+                    rows.push(row(a.title(), &about(a, a.users.first()), "ethernet", Open::Switch(i)));
                 }
                 rows.push(row("Add a server", "The others stay signed in", "keyboard", Open::Add));
                 return rows;
@@ -1891,8 +1900,8 @@ impl Jellyfin {
         match self.place() {
             Place::Setup | Place::Over => self.setup_rows(),
             Place::Library => {
-                let user = self.session.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
-                let server = self.session.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
+                let user = self.session.user().map(|u| u.name.as_str()).unwrap_or_default();
+                let server = self.session.server().map(|s| s.title()).unwrap_or_default();
                 vec![row("Servers", server, "ethernet"), row("Sign out", user, "accessibility"), row("Remove this server", "", "info")]
             }
             Place::Page => self.page_rows().into_iter().map(|(r, _)| r).collect(),
@@ -2074,10 +2083,10 @@ impl Jellyfin {
             Open::Add => self.open_over(Over::Add),
             Open::Remove => self.open_over(Over::Ask(Question::Remove)),
             Open::Switch(i) => {
-                if let Some(a) = self.session.others.get(i) {
-                    let server = a.server.clone();
-                    log::info!("jellyfin: server {} at {}", server.name, server.url);
-                    self.use_server(server);
+                if let Some(a) = self.session.servers.get(i) {
+                    log::info!("jellyfin: server {} at {}", a.name, a.url);
+                    let id = a.id.clone();
+                    self.use_server(&id);
                 }
             }
             Open::Yes(q) => {
@@ -2292,7 +2301,7 @@ impl Jellyfin {
     fn start_playing(&mut self, item: Item, at_ms: u64, fetched: Option<playing::Fetched>) {
         let Some(api) = self.api() else { return };
         let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
-        let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+        let server = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let url = api.stream_url(&item.id);
         let (about, chapters, streams) = match fetched {
@@ -2499,7 +2508,7 @@ impl Jellyfin {
     /// What a Home URI names: a film or an episode plays from where it was
     /// left, a show (a featured title) opens on its page.
     fn open_id(&mut self, id: String) {
-        if self.session.user.is_none() {
+        if self.session.user().is_none() {
             return self.app.flash("Sign in to Jellyfin to play it", Tone::Info);
         }
         self.ask(
@@ -2523,7 +2532,7 @@ impl Jellyfin {
 
     /// Fetch the featured titles and put them on Home (none takes them off).
     fn refresh_featured(&mut self) {
-        if self.session.user.is_none() {
+        if self.session.user().is_none() {
             return;
         }
         let store = self.app.local_storage().clone();
@@ -2540,7 +2549,7 @@ impl Jellyfin {
 
     /// Fetch Next up and put it on Home (an empty list takes the row off).
     fn refresh_next_up(&mut self) {
-        if self.session.user.is_none() {
+        if self.session.user().is_none() {
             return;
         }
         let store = self.app.local_storage().clone();
@@ -3152,7 +3161,7 @@ impl Jellyfin {
                 (title, info, _) = self.question(*q);
             }
             Place::Setup | Place::Over => {
-                match self.session.server.as_ref().filter(|_| !self.addressing()) {
+                match self.session.server().filter(|_| !self.addressing()) {
                     None => {
                         title = "Connect to your server".into();
                         info = "Enter the address you open in a browser to use Jellyfin.".into();
