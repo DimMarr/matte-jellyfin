@@ -5,7 +5,7 @@
 //! even while it is written. The rest of LocalStorage stays readable, as
 //! Home reads the Next up stills in it.
 
-use crate::api::{Server, User};
+use crate::api::{PublicUser, Server, User};
 use matte_storage::LocalStorage;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -73,9 +73,9 @@ impl SavedServer {
         self.label.as_deref().unwrap_or(&self.name)
     }
 
-    #[allow(dead_code)] // For the pickers and the account panel, coming next.
-    pub fn server(&self) -> Server {
-        Server { id: self.id.clone(), url: self.url.clone(), name: self.name.clone() }
+    /// Saved by 0.4.x, which didn't keep the server's id.
+    pub fn unidentified(&self) -> bool {
+        self.id.is_empty() || self.id == self.url
     }
 }
 
@@ -230,6 +230,37 @@ impl Session {
         }
         self.add_server(s);
         None
+    }
+
+    /// The server saved as `old` (0.4.x kept its address for its id) has
+    /// the id `id`: kept, where it is and with its sign-ins. Not when
+    /// another entry has it already. Whether it changed.
+    pub fn identify(&mut self, old: &str, id: &str) -> bool {
+        if id.is_empty() || id == old || self.servers.iter().any(|k| k.id == id) {
+            return false;
+        }
+        let Some(k) = self.servers.iter_mut().find(|k| k.id == old) else { return false };
+        k.id = id.to_string();
+        if self.last_server.as_deref() == Some(old) {
+            self.last_server = Some(id.to_string());
+        }
+        true
+    }
+
+    /// The pictures of the users of the server in use, as `public` has
+    /// them (0.4.x didn't keep them). Whether one changed.
+    pub fn pictures(&mut self, public: &[PublicUser]) -> bool {
+        let Some(s) = self.server_mut() else { return false };
+        let mut changed = false;
+        for u in &mut s.users {
+            if let Some(p) = public.iter().find(|p| !p.id.is_empty() && p.id == u.id) {
+                if u.image_tag != p.primary_image_tag {
+                    u.image_tag = p.primary_image_tag.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     /// `dup`, saved at the address server `i` now has, folds into it. Its
@@ -499,6 +530,33 @@ mod tests {
         // Only a typed address moves it.
         s.add_server(srv("X", "d"));
         assert_eq!(s.server().unwrap().url, "d");
+    }
+
+    #[test]
+    fn an_old_server_gets_its_id_where_it_is() {
+        let mut s = parsed(
+            r#"{"device_id":"d","server":{"url":"a","name":"A"},"user":{"id":"u1","name":"ana","token":"t"},"others":[{"server":{"id":"Y","url":"b","name":"B"},"user":null}]}"#,
+        );
+        assert!(s.server().unwrap().unidentified());
+        assert!(!s.servers[1].unidentified());
+        assert!(!s.identify("a", "Y"), "Y is saved already");
+        assert!(s.identify("a", "X"));
+        let k = s.server().unwrap();
+        assert_eq!((k.id.as_str(), k.url.as_str()), ("X", "a"));
+        assert!(!k.unidentified());
+        assert_eq!(s.user().map(|u| u.token.as_str()), Some("t"));
+        assert!(!s.identify("a", "Z"), "nothing saved as \"a\" any more");
+    }
+
+    #[test]
+    fn old_users_get_their_pictures() {
+        let mut s = parsed(r#"{"device_id":"d","server":{"url":"a","name":"A"},"user":{"id":"u1","name":"ana","token":"t"}}"#);
+        assert_eq!(s.user().unwrap().image_tag, None);
+        let public = |tag: Option<&str>| PublicUser { id: "u1".into(), name: "ana".into(), has_password: true, primary_image_tag: tag.map(Into::into) };
+        assert!(s.pictures(&[public(Some("p"))]));
+        assert_eq!(s.user().unwrap().image_tag.as_deref(), Some("p"));
+        assert!(!s.pictures(&[public(Some("p"))]), "nothing new");
+        assert!(!s.pictures(&[PublicUser { id: "u2".into(), ..public(None) }]), "someone else");
     }
 
     #[test]

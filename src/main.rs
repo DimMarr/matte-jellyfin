@@ -1141,6 +1141,7 @@ impl Jellyfin {
                         j.app.notify("This server has no film or show library Jellyfin can show here. Search still works.", Tone::Info);
                     }
                     j.set_views(v);
+                    j.identify();
                 }
             },
         );
@@ -1417,12 +1418,36 @@ impl Jellyfin {
                 let id = j.session.server().map(|s| s.id.clone()).unwrap_or_default();
                 match r {
                     Ok((u, codes)) => {
+                        if j.session.pictures(&u) {
+                            j.save();
+                        }
                         (j.users, j.codes) = (u, codes);
                         j.not_answering.remove(&id);
+                        j.identify();
                     }
                     Err(e @ Error::Status(_)) => j.error = Some(explain(&e)),
                     Err(e) => j.not_answering_now(id, explain(&e)),
                 }
+            },
+        );
+    }
+
+    /// A server saved by 0.4.x answered: its id, asked at its saved
+    /// address (never moved, its sign-ins kept), and its users' pictures,
+    /// which weren't kept either.
+    fn identify(&mut self) {
+        let Some(old) = self.session.server().filter(|s| s.unidentified()).map(|s| s.id.clone()) else { return };
+        self.ask(
+            |api| api.server().map(|s| (s, api.public_users().unwrap_or_default())),
+            move |j, r| match r {
+                Ok((server, users)) => {
+                    if j.session.identify(&old, &server.id) {
+                        j.not_answering.remove(&old);
+                    }
+                    j.session.pictures(&users);
+                    j.save();
+                }
+                Err(e) => log::info!("jellyfin: the server's id: {e}"),
             },
         );
     }
