@@ -188,8 +188,8 @@ impl Session {
     /// Set `s` up, or update it if known (by id, else by address), and use it.
     pub fn add_server(&mut self, s: Server) {
         let by_id = (!s.id.is_empty()).then(|| self.servers.iter().position(|k| k.id == s.id)).flatten();
-        let i = by_id.or_else(|| self.servers.iter().position(|k| k.url == s.url));
-        let i = match i {
+        let by_url = self.servers.iter().position(|k| k.url == s.url);
+        let i = match by_id.or(by_url) {
             Some(i) => i,
             None => {
                 let id = if s.id.is_empty() { s.url.clone() } else { s.id.clone() };
@@ -208,7 +208,32 @@ impl Session {
         }
         k.url = s.url;
         k.name = s.name;
-        self.last_server = Some(k.id.clone());
+        let id = k.id.clone();
+        // Another entry at this address is the same server, saved before
+        // its id was known: one entry is kept, the id's.
+        if let Some(j) = by_url.filter(|&j| j != i) {
+            let dup = self.servers.remove(j);
+            self.merge(if j < i { i - 1 } else { i }, dup);
+        }
+        self.last_server = Some(id);
+    }
+
+    /// `dup`, saved at the address server `i` now has, folds into it. Its
+    /// users were signed in at that address: they keep their tokens.
+    fn merge(&mut self, i: usize, dup: SavedServer) {
+        let k = &mut self.servers[i];
+        for u in dup.users {
+            match k.users.iter_mut().find(|x| x.id == u.id) {
+                Some(x) if x.token.is_empty() => *x = u,
+                Some(_) => {}
+                None => k.users.push(u),
+            }
+        }
+        let signed_in = |k: &SavedServer| k.last_user.as_ref().is_some_and(|id| k.users.iter().any(|u| &u.id == id && !u.token.is_empty()));
+        if !signed_in(k) && dup.last_user.is_some() {
+            k.last_user = dup.last_user;
+        }
+        k.label = k.label.take().or(dup.label);
     }
 
     /// Use the server `id`, as it was left.
@@ -428,6 +453,25 @@ mod tests {
         s.expire("u1");
         assert!(s.user().is_none());
         assert_eq!(s.server().unwrap().users.len(), 1);
+    }
+
+    #[test]
+    fn one_entry_per_server_id() {
+        // Saved by 0.4.x at "b" (its id unknown), then signed in at "a".
+        let mut s = empty();
+        s.add_server(srv("", "b"));
+        s.signed_in(user("u2", "leo"));
+        s.add_server(srv("X", "a"));
+        s.signed_in(user("u1", "ana"));
+        // X answers at "b": the same server as the old entry there.
+        s.add_server(srv("X", "b"));
+        assert_eq!(s.servers.len(), 1, "{:?}", s.servers);
+        let k = &s.servers[0];
+        assert_eq!((k.id.as_str(), k.url.as_str()), ("X", "b"));
+        let token = |id: &str| k.users.iter().find(|u| u.id == id).map(|u| u.token.clone());
+        assert_eq!(token("u1").as_deref(), Some(""), "signed in at \"a\": not sent to \"b\"");
+        assert_eq!(token("u2").as_deref(), Some("t"), "signed in at \"b\" already");
+        assert_eq!(s.user().map(|u| u.name.as_str()), Some("leo"));
     }
 
     #[test]
