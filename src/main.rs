@@ -15,6 +15,7 @@ mod discovery;
 mod featured;
 mod nav;
 mod next_up;
+mod pick;
 mod pictures;
 // Matte's own (examples/hello-sandboxed), copied without its unused
 // `app()`: kept in its own format.
@@ -30,13 +31,14 @@ mod views_cache;
 slint::include_modules!();
 
 use api::{Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
+use discovery::Found;
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SEARCH};
 use pictures::{Decoded, Failures, Pic, Wanted, Workers};
-use session::{SavedServer, Session};
+use session::{Launch, Session};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -49,7 +51,8 @@ use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
 /// shows above and below.
 const ROW: f32 = 96.0;
 const POSTER_ROW: f32 = 452.0;
-const LIST_TOP: [f32; 5] = [370.0, 170.0, 430.0, 370.0, 370.0];
+/// By `Place`; the pickers (`Place::Pick`) have cards, not rows.
+const LIST_TOP: [f32; 5] = [370.0, 170.0, 430.0, 370.0, 0.0];
 /// Under the search bar.
 const SEARCH_LIST_TOP: f32 = 280.0;
 /// Under a code.
@@ -75,6 +78,10 @@ const SHELF_VIEW: f32 = 1728.0;
 /// Jellyfin's logo, on the setup screen and above the sections.
 const LOGO: u32 = 420;
 const LOGO_SMALL: u32 = 52;
+/// A user's picture on "Who's watching?": ui/pick.slint's circle.
+const AVATAR: (u32, u32) = (160, 160);
+/// How long the network is listened to for servers.
+const DISCOVERY_WAIT: Duration = Duration::from_secs(3);
 /// About 240 kB each on a 1080p screen.
 const POSTERS_KEPT: usize = 80;
 /// The most titles a jump to a letter loads at once.
@@ -306,11 +313,21 @@ enum Typing {
     Search,
 }
 
+/// Which picker is in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Servers,
+    Users,
+}
+
 /// What is over the app's pages, the last one in front.
 enum Over {
     /// The signed-in user's account: its servers, signing out.
     Account,
+    /// "Choose your server", over what was in front.
     Servers,
+    /// "Who's watching?", over what was in front.
+    Users,
     /// A server to add, the one in use untouched until it answers.
     Add,
     /// Something that can't be undone, asked first.
@@ -388,17 +405,9 @@ struct Row {
 enum Open {
     #[default]
     Nothing,
-    /// Ask the server for its users again.
-    Retry,
     Address,
     Connect(String),
-    User(PublicUser),
-    Code,
-    Name,
     Servers,
-    /// Use this one of the others.
-    Switch(usize),
-    Add,
     Remove,
     SignOut,
     /// Yes to the question in front.
@@ -425,8 +434,17 @@ struct Jellyfin {
     busy: bool,
     error: Option<String>,
     users: Vec<PublicUser>,
-    /// They couldn't be loaded.
-    users_failed: bool,
+    /// Servers found on the network, the last time it was searched.
+    found: Vec<Found>,
+    /// The network is being searched.
+    searching: bool,
+    /// Counts the searches of the network: the answer of an older one is
+    /// dropped.
+    lan: u64,
+    /// Servers (ids, or addresses of those found) that didn't answer.
+    not_answering: HashSet<String>,
+    /// The address of the server found that is being tried.
+    trying: Option<String>,
     /// What was searched, the films and the shows, as the sections are.
     /// The server's libraries the app shows, as last heard.
     views: Vec<View>,
@@ -500,6 +518,7 @@ struct Jellyfin {
     m_rows: Rc<VecModel<SettingRow>>,
     m_buttons: Rc<VecModel<PageButton>>,
     m_shelf: Rc<VecModel<PosterTile>>,
+    m_cards: Rc<VecModel<PickCard>>,
 }
 
 thread_local! {
@@ -583,6 +602,8 @@ fn main() {
     ui.set_logo_small(logo(on_screen(LOGO_SMALL, scale)));
     let m_tiles = Rc::new(VecModel::default());
     let m_rows = Rc::new(VecModel::default());
+    let m_cards = Rc::new(VecModel::default());
+    ui.set_pick_cards(ModelRc::from(m_cards.clone()));
     ui.set_tiles(ModelRc::from(m_tiles.clone()));
     let (m_heads, m_home) = (Rc::new(VecModel::default()), Rc::new(VecModel::default()));
     ui.set_home_heads(ModelRc::from(m_heads.clone()));
@@ -610,7 +631,11 @@ fn main() {
         busy: false,
         error: None,
         users: Vec::new(),
-        users_failed: false,
+        found: Vec::new(),
+        searching: false,
+        lan: 0,
+        not_answering: HashSet::new(),
+        trying: None,
         views: Vec::new(),
         held: false,
         sortings: 0,
@@ -652,6 +677,7 @@ fn main() {
         m_rows,
         m_buttons,
         m_shelf,
+        m_cards,
     };
     JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
     with(|j| j.show_sections());
@@ -832,14 +858,27 @@ impl Jellyfin {
     }
 
     fn place(&self) -> Place {
-        if !self.over.is_empty() {
+        if self.picker().is_some() {
+            Place::Pick
+        } else if !self.over.is_empty() {
             Place::Over
-        } else if self.session.server().is_none() || self.session.user().is_none() {
-            Place::Setup
         } else if self.pages.is_empty() {
             Place::Library
         } else {
             Place::Page
+        }
+    }
+
+    /// The picker in front, if one is: over something, or with no server
+    /// or no user in use.
+    fn picker(&self) -> Option<Picker> {
+        match self.over.last() {
+            Some(Over::Servers) => Some(Picker::Servers),
+            Some(Over::Users) => Some(Picker::Users),
+            Some(_) => None,
+            None if self.session.server().is_none() => Some(Picker::Servers),
+            None if self.session.user().is_none() => Some(Picker::Users),
+            None => None,
         }
     }
 
@@ -866,7 +905,7 @@ impl Jellyfin {
         self.starting = false;
         self.error = None;
         self.users.clear();
-        self.users_failed = false;
+        self.trying = None;
         self.codes = false;
         self.over.clear();
         self.attempt += 1;
@@ -1000,13 +1039,22 @@ impl Jellyfin {
         self.libraries.iter_mut().for_each(|l| *l = Library::default());
         self.query.clear();
         self.nav.launch();
-        match self.place() {
-            Place::Setup if self.session.server().is_some() => self.load_users(),
-            Place::Setup => {}
-            _ => {
+        match self.picker() {
+            Some(Picker::Servers) => self.discover(),
+            Some(Picker::Users) => self.load_users(),
+            None => {
                 self.load_views();
                 self.load_section();
                 self.refresh_home_rows();
+                // Asked at launch: the last one used stays under it.
+                match self.session.launch() {
+                    Launch::PickServer => self.open_over(Over::Servers),
+                    Launch::PickUser => {
+                        self.open_over(Over::Users);
+                        self.load_users();
+                    }
+                    Launch::Ready => {}
+                }
             }
         }
     }
@@ -1286,10 +1334,14 @@ impl Jellyfin {
             |api| api.public_users().map(|u| (u, api.quick_connect_enabled().unwrap_or(false))),
             |j, r| {
                 j.busy = false;
-                j.users_failed = r.is_err();
+                let id = j.session.server().map(|s| s.id.clone()).unwrap_or_default();
                 match r {
-                    Ok((u, codes)) => (j.users, j.codes) = (u, codes),
-                    Err(e) => j.error = Some(explain(&e)),
+                    Ok((u, codes)) => {
+                        (j.users, j.codes) = (u, codes);
+                        j.not_answering.remove(&id);
+                    }
+                    Err(e @ Error::Status(_)) => j.error = Some(explain(&e)),
+                    Err(e) => j.not_answering_now(id, explain(&e)),
                 }
             },
         );
@@ -1417,8 +1469,7 @@ impl Jellyfin {
         self.typed_server = typed.trim().to_string();
         let candidates = api::candidates(typed);
         if candidates.is_empty() {
-            self.error = Some("That isn't an address. It looks like 192.168.1.20:8096 or jellyfin.example.com.".into());
-            return;
+            return self.not_connected("That isn't an address. It looks like 192.168.1.20:8096 or jellyfin.example.com.".into());
         }
         self.busy = true;
         self.error = None;
@@ -1454,7 +1505,7 @@ impl Jellyfin {
                 j.busy = false;
                 match (found, last) {
                     (Some(server), _) => j.connected(server),
-                    (None, Some(e)) => j.error = Some(not_found(&j.typed_server, &e)),
+                    (None, Some(e)) => j.not_connected(not_found(&j.typed_server, &e)),
                     (None, None) => {}
                 }
             });
@@ -1463,9 +1514,34 @@ impl Jellyfin {
 
     fn connected(&mut self, server: Server) {
         log::info!("jellyfin: server {} at {}", server.name, server.url);
+        self.not_answering.remove(&server.url);
         self.session_changed();
         self.session.add_server(server);
         self.show_server();
+    }
+
+    /// No server answered at the address tried: a server found is marked,
+    /// one typed on a picker is corrected as before.
+    fn not_connected(&mut self, why: String) {
+        if let Some(url) = self.trying.take() {
+            self.not_answering.insert(url);
+        } else if self.place() == Place::Pick {
+            let typed = self.typed_server.clone();
+            self.open_over(Over::Add);
+            self.typed_server = typed;
+        }
+        self.error = Some(why);
+    }
+
+    /// The server in use didn't answer: marked, and the servers to choose
+    /// from shown with why, unless they are.
+    fn not_answering_now(&mut self, id: String, why: String) {
+        let title = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
+        self.not_answering.insert(id);
+        if self.picker() == Some(Picker::Users) {
+            self.open_over(Over::Servers);
+        }
+        self.error = Some(format!("{title} is not answering. {why}"));
     }
 
     /// Use the server `id`, as it was left; the one in use stays signed in.
@@ -1473,6 +1549,35 @@ impl Jellyfin {
         self.session_changed();
         self.session.use_server(id);
         self.show_server();
+        // Who's watching, when asked and several are signed in.
+        if self.session.user().is_some() && self.session.launch() == Launch::PickUser {
+            self.open_over(Over::Users);
+            self.load_users();
+        }
+    }
+
+    /// Listen for servers on the network, for "Choose your server".
+    fn discover(&mut self) {
+        // Headless: the demo's are found (`demo`), the network never asked.
+        if system::headless() {
+            return;
+        }
+        self.lan += 1;
+        self.searching = true;
+        let lan = self.lan;
+        std::thread::spawn(move || {
+            let found = discovery::search(DISCOVERY_WAIT);
+            later(move |j| {
+                if j.lan != lan {
+                    return;
+                }
+                j.searching = false;
+                // Closed meanwhile: nobody waits for them.
+                if j.picker() == Some(Picker::Servers) {
+                    j.found = found;
+                }
+            });
+        });
     }
 
     /// The server in use is about to change.
@@ -1489,7 +1594,7 @@ impl Jellyfin {
         match self.session.user() {
             Some(_) => self.load_views(),
             None if self.session.server().is_some() => self.load_users(),
-            None => {}
+            None => self.discover(),
         }
     }
 
@@ -1501,8 +1606,12 @@ impl Jellyfin {
         if matches!(o, Over::Add) {
             self.typed_server.clear();
         }
+        let servers = matches!(o, Over::Servers);
         self.over.push(o);
         self.nav.push();
+        if servers {
+            self.discover();
+        }
     }
 
     /// Back where the list in front was opened from (`Nav` has the focus
@@ -1685,6 +1794,18 @@ impl Jellyfin {
         log::info!("jellyfin: signed in");
         self.forget();
         self.session.signed_in(user);
+        self.user_changed();
+    }
+
+    /// Who's watching is `id`, signed in already.
+    fn use_user(&mut self, id: &str) {
+        self.forget();
+        self.session.use_user(id);
+        self.user_changed();
+    }
+
+    /// Another user is watching: their library.
+    fn user_changed(&mut self) {
         self.save();
         self.nav = Nav::default();
         self.load_views();
@@ -1858,24 +1979,7 @@ impl Jellyfin {
                     row("Remove this server", "", "info", Open::Remove),
                 ];
             }
-            Some(Over::Servers) => {
-                let about = |s: &SavedServer, u: Option<&User>| match u {
-                    Some(u) => format!("{} · {}", u.name, s.url),
-                    None => format!("Not signed in · {}", s.url),
-                };
-                let mut rows = Vec::new();
-                let in_use = self.session.server().map(|s| s.id.as_str());
-                if let Some(s) = self.session.server() {
-                    let mut r = row(s.title(), &about(s, self.session.user()), "check", Open::Close);
-                    r.value = "In use".into();
-                    rows.push(r);
-                }
-                for (i, a) in self.session.servers.iter().enumerate().filter(|(_, a)| in_use != Some(a.id.as_str())) {
-                    rows.push(row(a.title(), &about(a, a.users.first()), "ethernet", Open::Switch(i)));
-                }
-                rows.push(row("Add a server", "The others stay signed in", "keyboard", Open::Add));
-                return rows;
-            }
+            Some(Over::Servers | Over::Users) => return vec![],
             Some(Over::Add) | None => {}
         }
         if self.addressing() {
@@ -1890,24 +1994,14 @@ impl Jellyfin {
             });
             return rows;
         }
-        let mut rows = Vec::new();
-        if self.users_failed {
-            rows.push(row("Try again", "", "restart", Open::Retry));
-        }
-        rows.extend(self.users.iter().map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone()))));
-        if self.codes {
-            rows.push(row("Use your phone", "A code to enter in Jellyfin there; nothing to type here", "phone", Open::Code));
-        }
-        rows.push(row("Type a user name and password", "", "keyboard", Open::Name));
-        rows.push(row("Servers", "Use another one, or add one", "ethernet", Open::Servers));
-        rows.push(row("Remove this server", "", "info", Open::Remove));
-        rows
+        Vec::new()
     }
 
     /// Every row of the list in front.
     fn rows(&self) -> Vec<Row> {
         match self.place() {
-            Place::Setup | Place::Over | Place::Pick => self.setup_rows(),
+            Place::Setup | Place::Over => self.setup_rows(),
+            Place::Pick => Vec::new(),
             Place::Library => vec![],
             Place::Page => self.page_rows().into_iter().map(|(r, _)| r).collect(),
         }
@@ -2012,6 +2106,10 @@ impl Jellyfin {
             let home_loop = self.home.rows.first().is_some_and(|r| r.kind == ShelfKind::Featured);
             return Counts { place, items: home.len(), home, home_loop, ..Default::default() };
         }
+        if place == Place::Pick {
+            let items = self.cards().len();
+            return Counts { place, items, footer: !self.pick_footer().is_empty(), over: !self.over.is_empty(), ..Default::default() };
+        }
         let buttons = match place {
             Place::Page => self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count(),
             _ => 0,
@@ -2054,7 +2152,8 @@ impl Jellyfin {
                 self.scroll = 0.0;
             }
             Effect::Open(i) => match self.place() {
-                Place::Setup | Place::Over | Place::Pick => self.setup_open(i),
+                Place::Setup | Place::Over => self.setup_open(i),
+                Place::Pick => self.pick_open(i),
                 Place::Library => {
                     let item = self.libraries.get(self.nav.section).and_then(|l| l.items.get(i)).cloned();
                     if let Some(item) = item {
@@ -2072,24 +2171,11 @@ impl Jellyfin {
         }
         match self.setup_rows().get(i).map(|r| r.open.clone()).unwrap_or_default() {
             Open::Nothing => {}
-            Open::Retry => self.load_users(),
             Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
             Open::Connect(a) => self.connect(&a),
-            Open::User(u) if u.has_password => self.type_text(Typing::Password { user: u.name }, String::new(), ""),
-            Open::User(u) => self.sign_in(u.name, String::new()),
-            Open::Code => self.ask_code(),
-            Open::Name => self.type_text(Typing::User, self.typed_user.clone(), ""),
             Open::Servers => self.open_over(Over::Servers),
-            Open::Add => self.open_over(Over::Add),
             Open::Remove => self.open_over(Over::Ask(Question::Remove)),
             Open::SignOut => self.open_over(Over::Ask(Question::SignOut)),
-            Open::Switch(i) => {
-                if let Some(a) = self.session.servers.get(i) {
-                    log::info!("jellyfin: server {} at {}", a.name, a.url);
-                    let id = a.id.clone();
-                    self.use_server(&id);
-                }
-            }
             Open::Yes(q) => {
                 self.close_over();
                 self.nav.pop();
@@ -2106,6 +2192,92 @@ impl Jellyfin {
                 self.sorted(by);
             }
         }
+    }
+
+    // --------------------------------------------------------- pickers ----
+
+    /// The cards of the picker in front; "Not answering" on those that
+    /// didn't.
+    fn cards(&self) -> Vec<pick::Card> {
+        let mut cards = match (self.picker(), self.session.server()) {
+            (Some(Picker::Servers), _) => pick::server_cards(&self.session, &self.found),
+            (Some(Picker::Users), Some(s)) => pick::user_cards(s, &self.users, self.codes),
+            _ => Vec::new(),
+        };
+        for c in &mut cards {
+            if let pick::Open::Saved(k) | pick::Open::Found(k) = &c.open {
+                if self.not_answering.contains(k) {
+                    c.badge = "Not answering".into();
+                }
+            }
+        }
+        cards
+    }
+
+    /// The line under the cards: search again, or change the server.
+    fn pick_footer(&self) -> String {
+        match (self.picker(), self.session.server()) {
+            (Some(Picker::Servers), _) if self.searching => String::new(),
+            (Some(Picker::Servers), _) => "Search again".into(),
+            (Some(Picker::Users), Some(s)) => format!("{} · change server", s.title()),
+            _ => String::new(),
+        }
+    }
+
+    fn pick_open(&mut self, i: usize) {
+        if self.busy {
+            return;
+        }
+        let Some(card) = self.cards().into_iter().nth(i) else {
+            return match self.picker() {
+                Some(Picker::Servers) => self.discover(),
+                _ => self.open_over(Over::Servers),
+            };
+        };
+        match card.open {
+            pick::Open::Saved(id) => {
+                log::info!("jellyfin: server {id}");
+                self.use_server(&id);
+            }
+            pick::Open::Found(url) => {
+                self.connect(&url);
+                self.trying = Some(url);
+            }
+            pick::Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
+            pick::Open::User { id, signed_in: true, .. } => self.use_user(&id),
+            pick::Open::User { name, password: true, .. } => self.type_text(Typing::Password { user: name }, String::new(), ""),
+            pick::Open::User { name, .. } => self.sign_in(name, String::new()),
+            pick::Open::Other => self.type_text(Typing::User, self.typed_user.clone(), ""),
+            pick::Open::Phone => self.ask_code(),
+        }
+    }
+
+    fn sync_pick(&mut self, ui: &JellyfinWindow) {
+        let cards: Vec<PickCard> = self
+            .cards()
+            .into_iter()
+            .map(|c| {
+                let picture = match &c.picture {
+                    Some((id, tag)) => self.picture_of(id, Some(tag), Pic::Avatar, AVATAR).image(),
+                    None => None,
+                };
+                let [_, r, g, b] = c.colour.to_be_bytes();
+                PickCard {
+                    kind: c.kind,
+                    label: c.label.into(),
+                    detail: c.detail.into(),
+                    badge: c.badge.into(),
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
+                    initial: c.initial.into(),
+                    color: slint::Color::from_rgb_u8(r, g, b),
+                }
+            })
+            .collect();
+        update_model(&self.m_cards, cards);
+        ui.set_pick_footer(self.pick_footer().into());
+        ui.set_pick_searching(self.searching);
+        ui.set_focus_index(self.nav.row as i32);
     }
 
     /// The page of `item`, its seasons or episodes loading.
@@ -3158,15 +3330,21 @@ impl Jellyfin {
                 title = self.session.user().map(|u| u.name.clone()).unwrap_or_default();
                 info = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
             }
-            Place::Over if matches!(self.over.last(), Some(Over::Servers)) => {
-                title = "Your servers".into();
-                info = "Choose the one to watch from. Each stays signed in.".into();
-            }
             Place::Over if matches!(self.over.last(), Some(Over::Ask(_))) => {
                 let Some(Over::Ask(q)) = self.over.last() else { unreachable!() };
                 (title, info, _) = self.question(*q);
             }
-            Place::Setup | Place::Over | Place::Pick => {
+            Place::Pick => {
+                (title, info) = match self.picker() {
+                    Some(Picker::Servers) => ("Choose your server".into(), if self.found.is_empty() { String::new() } else { "Found on your network".into() }),
+                    _ => ("Who's watching?".into(), String::new()),
+                };
+                if self.busy {
+                    info = "Connecting…".into();
+                }
+                empty = self.error.clone().unwrap_or_default();
+            }
+            Place::Setup | Place::Over => {
                 match self.session.server().filter(|_| !self.addressing()) {
                     None => {
                         title = "Connect to your server".into();
@@ -3240,7 +3418,7 @@ impl Jellyfin {
         ui.set_empty_text(empty.into());
         ui.set_error(matches!(place, Place::Setup | Place::Over) && self.error.is_some());
         ui.set_step(match self.over.last() {
-            Some(Over::Account | Over::Servers | Over::Ask(_) | Over::Sort) => 0,
+            Some(Over::Account | Over::Ask(_) | Over::Sort) => 0,
             _ if self.addressing() => 1,
             _ => 2,
         });
@@ -3258,6 +3436,11 @@ impl Jellyfin {
             self.sync_page(&ui);
             return;
         }
+        if place == Place::Pick {
+            self.sync_pick(&ui);
+            return;
+        }
+        update_model(&self.m_cards, Vec::new());
         update_model(&self.m_buttons, Vec::new());
         update_model(&self.m_shelf, Vec::new());
 

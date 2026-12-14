@@ -19,6 +19,30 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.codes = true;
             j.nav.reset();
         }
+        // "Choose your server": two saved (the first also found on the
+        // network), one only found.
+        "servers-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(Server { id: "a".repeat(32), ..server() });
+            j.session.add_server(Server { id: "c".repeat(32), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() });
+            j.session.last_server = None;
+            let found = |id: &str, url: &str, name: &str| crate::discovery::Found { id: id.repeat(32), url: url.into(), name: name.into() };
+            j.found = vec![found("a", "http://192.168.1.20:8096", "Living room"), found("b", "http://nas.local:8096", "NAS")];
+            j.nav.reset();
+        }
+        // "Who's watching?": Ana with her picture, Leo without one.
+        "users-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
+            let ana = PublicUser { id: "u-ana".into(), primary_image_tag: Some("demo".into()), ..user("Ana", true) };
+            j.users = vec![ana, PublicUser { id: "u-leo".into(), ..user("Leo", false) }];
+            j.codes = true;
+            let (w, h) = crate::AVATAR;
+            j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar()));
+            j.nav.reset();
+        }
         // "Use your phone": the code to enter there.
         "code-demo" => {
             j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));
@@ -298,6 +322,23 @@ fn still() -> slint::Image {
     for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
         *p = Rgb8Pixel { r: (30.0 + 60.0 * x) as u8, g: (60.0 + 50.0 * (1.0 - y)) as u8, b: (90.0 + 80.0 * y) as u8 };
+    }
+    slint::Image::from_rgb8(b)
+}
+
+/// A user's picture: a warm face-like disc on a cool ground.
+fn avatar() -> slint::Image {
+    let (w, h) = crate::AVATAR;
+    let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 / w as f32 - 0.5, (i as u32 / w) as f32 / h as f32);
+        let head = x * x + (y - 0.4) * (y - 0.4) < 0.05;
+        let shoulders = y > 0.75 && x.abs() < 0.4;
+        *p = if head || shoulders {
+            Rgb8Pixel { r: 222, g: (170.0 - 40.0 * y) as u8, b: 130 }
+        } else {
+            Rgb8Pixel { r: 60, g: (110.0 + 60.0 * y) as u8, b: 160 }
+        };
     }
     slint::Image::from_rgb8(b)
 }

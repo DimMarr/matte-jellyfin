@@ -6,6 +6,8 @@ use std::process::Command;
 
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
+/// Leo's colour, from the palette of users without a picture.
+const LEO: [u8; 3] = [0x6A, 0x4B, 0xC4];
 
 /// Run `script` and shoot the screen: the picture and what the app logged
 /// (what it asked the shell for).
@@ -32,11 +34,22 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 }
 
 #[test]
-fn jellyfin_asks_for_a_server_then_the_address() {
-    let (p, _) = render("setup", "");
-    assert_eq!(pixel(&p, 1500, 440), FOCUS, "the server address row has the focus");
-    let (_, log) = render("address", "ok");
+fn servers_are_cards_and_the_address_is_last() {
+    // Two saved servers (the first also found), one only found, then
+    // "Enter an address".
+    let (p, _) = render("servers", "servers-demo");
+    assert_eq!(pixel(&p, 327, 540), FOCUS, "the first card's ring");
+    assert_ne!(pixel(&p, 648, 540), FOCUS, "the second card isn't focused");
+    let (_, log) = render("address", "servers-demo right right right ok");
     assert!(log.contains(r#""title":"Server address""#) && log.contains(r#""layout":"address""#), "{log}");
+}
+
+#[test]
+fn who_is_watching_shows_avatars() {
+    // Ana has a picture, Leo his initial on his colour.
+    let (p, _) = render("users", "users-demo");
+    assert_eq!(pixel(&p, 506, 500), FOCUS, "Ana's ring");
+    assert_eq!(pixel(&p, 840, 500), LEO, "the centre of Leo's circle");
 }
 
 #[test]

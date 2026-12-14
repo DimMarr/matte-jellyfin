@@ -80,7 +80,6 @@ impl SavedServer {
 }
 
 /// Where to start.
-#[allow(dead_code)] // For the pickers, coming next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launch {
     PickServer,
@@ -229,7 +228,6 @@ impl Session {
         }
     }
 
-    #[allow(dead_code)] // For the pickers and the account panel, coming next.
     /// Who is watching, among those of the server in use.
     pub fn use_user(&mut self, id: &str) {
         if let Some(s) = self.server_mut().filter(|s| s.users.iter().any(|u| u.id == id)) {
@@ -271,7 +269,6 @@ impl Session {
         }
     }
 
-    #[allow(dead_code)] // For the pickers and the account panel, coming next.
     /// What to show at launch.
     pub fn launch(&self) -> Launch {
         if self.server().is_none() || (self.ask_server && self.servers.len() > 1) {

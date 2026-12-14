@@ -47,6 +47,9 @@ pub struct Counts {
     pub buttons: usize,
     /// A picker opened over something: Back closes it.
     pub over: bool,
+    /// Under a picker's cards, a line OK acts on: row `items`, Down from
+    /// the cards.
+    pub footer: bool,
 }
 
 /// Rows a held key moves at a time: about a screen.
@@ -412,7 +415,7 @@ impl Nav {
         }
         if c.place == Place::Pick {
             return match action {
-                Action::Left | Action::Right => {
+                Action::Left | Action::Right if self.row < c.items => {
                     let d = if action == Action::Left { -1 } else { 1 };
                     match step(self.row, c.items, d) {
                         Some(i) => {
@@ -422,7 +425,16 @@ impl Nav {
                         None => vec![],
                     }
                 }
-                Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
+                Action::Down if c.footer && self.row < c.items => {
+                    self.card = self.row;
+                    self.row = c.items;
+                    vec![Step::Moved]
+                }
+                Action::Up if self.row >= c.items && c.items > 0 => {
+                    self.row = self.card.min(c.items - 1);
+                    vec![Step::Moved]
+                }
+                Action::Ok if self.row < c.items + c.footer as usize => vec![Step::Do(Effect::Open(self.row))],
                 Action::Back if c.over => {
                     self.pop();
                     vec![Step::Do(Effect::Parent)]
@@ -473,6 +485,7 @@ impl Nav {
                     }
                 }
             }
+            Place::Pick => self.row = self.row.min((c.items + c.footer as usize).saturating_sub(1)),
             // A page still loading has no rows: the focus to come back to
             // must survive that, so it is only kept within a filled list.
             _ if c.items > 0 => self.row = self.row.min(c.items - 1),
@@ -663,6 +676,22 @@ mod tests {
         assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
         let over = Counts { over: true, ..c };
         assert_eq!(j.handle(Action::Back, &over), vec![Step::Do(Effect::Parent)]);
+    }
+
+    #[test]
+    fn the_footer_is_under_the_cards() {
+        let c = Counts { footer: true, ..at(Place::Pick, 3) };
+        let mut j = Nav::with(0);
+        j.handle(Action::Right, &c);
+        assert_eq!(j.handle(Action::Down, &c), vec![Step::Moved]);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(3))], "the footer");
+        assert!(j.handle(Action::Right, &c).is_empty() && j.handle(Action::Down, &c).is_empty());
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 1, "back on the card it left");
+        assert!(j.handle(Action::Down, &at(Place::Pick, 3)).is_empty(), "no footer");
+        j.row = 3;
+        j.clamp(&at(Place::Pick, 3));
+        assert_eq!(j.row, 2, "the footer gone");
     }
 
     #[test]
