@@ -258,7 +258,9 @@ export component PageView {
 
     if root.shelf-kind != 0: Text {
         x: Theme.margin-x;
-        y: root.shelf-top - 46px;
+        // Clear of a focused card's ring: it grows about 14px and its ring
+        // adds 6px above the card (poster.slint).
+        y: root.shelf-top - 60px;
         text: root.shelf-title;
         color: root.on-shelf ? Theme.text : Theme.text-2;
         font-family: Theme.ui-font;
