@@ -198,17 +198,19 @@ mod tests {
     #[test]
     fn the_cast_has_actors_first_then_crew_each_once() {
         let people = [
-            person("w", "Writer", ""),
+            person("e", "Writer", ""),
             person("d", "Director", ""),
             person("a", "Actor", "Paul"),
             // Directs and acts: once, as an actor.
             person("d", "Actor", "A cameo"),
             person("b", "Actor", "Chani"),
+            // Not an id: it would go into a URL.
+            person("../x", "Actor", "Bad"),
             Person { name: String::new(), ..person("n", "Actor", "") },
         ];
         let c = cast(&people);
         let named: Vec<(&str, &str)> = c.iter().map(|i| (i.id.as_str(), i.role.as_str())).collect();
-        assert_eq!(named, [("a", "Paul"), ("d", "A cameo"), ("b", "Chani"), ("w", "Writer")]);
+        assert_eq!(named, [("a", "Paul"), ("d", "A cameo"), ("b", "Chani"), ("e", "Writer")]);
         let many: Vec<Person> = (0..30).map(|n| person(&format!("{n:02}"), "Actor", "")).collect();
         assert_eq!(cast(&many).len(), CAST);
     }
