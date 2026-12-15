@@ -21,6 +21,9 @@ export component JellyfinWindow inherits Window {
     // empty-text are the picker's title, subtitle and error.
     in property <[PickCard]> pick-cards;
     in property <string> pick-footer;
+    in property <string> pick-button; // empty: none
+    in property <string> pick-caption;
+    in property <int> pick-columns; // 0: one row
     in property <bool> pick-searching;
     in property <[NavEntry]> sections;
     in property <int> section;
@@ -94,6 +97,9 @@ export component JellyfinWindow inherits Window {
         title: root.heading;
         subtitle: root.info;
         footer: root.pick-footer;
+        button: root.pick-button;
+        caption: root.pick-caption;
+        columns: root.pick-columns;
         cards: root.pick-cards;
         focused-at: root.focus-index;
         searching: root.pick-searching;

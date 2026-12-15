@@ -14,6 +14,7 @@ shot() {
 shot home "library-demo home-demo down down"
 shot servers "servers-demo"
 shot profiles "users-demo"
+shot picture "library-demo account-demo up right right right right ok ok"
 shot quick-connect "server-demo code-demo"
 shot films "library-demo right down"
 shot film "library-demo right down ok pictures-demo"

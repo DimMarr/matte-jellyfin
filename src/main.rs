@@ -10,6 +10,7 @@
 //! server, in order, from a thread of its own.
 
 mod api;
+mod avatars;
 mod demo;
 mod discovery;
 mod featured;
@@ -30,7 +31,7 @@ mod views_cache;
 
 slint::include_modules!();
 
-use api::{Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
+use api::{Account, Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
 use discovery::Found;
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SEARCH};
@@ -80,6 +81,8 @@ const LOGO: u32 = 420;
 const LOGO_SMALL: u32 = 52;
 /// A user's picture on "Who's watching?": ui/pick.slint's circle.
 const AVATAR: (u32, u32) = (160, 160);
+/// "Choose a picture": the bank in rows of this many.
+const PICTURE_COLUMNS: usize = 8;
 /// The signed-in user's picture at the top right of the library, and on
 /// the Account panel.
 const AVATAR_HEADER: (u32, u32) = (64, 64);
@@ -324,6 +327,7 @@ enum Typing {
 enum Picker {
     Servers,
     Users,
+    Pictures,
 }
 
 /// What is over the app's pages, the last one in front.
@@ -336,6 +340,8 @@ enum Over {
     Servers,
     /// "Who's watching?", over what was in front.
     Users,
+    /// "Choose a picture", the signed-in user's, from the Account panel.
+    Pictures,
     /// A server to add, the one in use untouched until it answers.
     Add,
     /// Something that can't be undone, asked first.
@@ -424,6 +430,8 @@ enum Open {
     /// Flip "Ask which server at launch".
     AskServer,
     ServerSettings,
+    /// "Choose a picture".
+    Picture,
     Rename,
     Remove,
     SignOut,
@@ -451,6 +459,20 @@ struct Jellyfin {
     busy: bool,
     error: Option<String>,
     users: Vec<PublicUser>,
+    /// The server answered who its users are, or couldn't: "Who's
+    /// watching?" shows its cards only then, all at once.
+    users_known: bool,
+    /// The user whose card gets the focus once the cards are shown.
+    want_user: Option<String>,
+    /// Whether each user (by id) may change their picture, as the server
+    /// said when they came in use.
+    may_change_picture: HashMap<String, bool>,
+    /// The Account panel in front offers "Change picture": as known when
+    /// it opened, so no row appears above the focused one.
+    panel_picture: bool,
+    /// The pictures of the bank, at their size on "Choose a picture",
+    /// once it has been opened.
+    bank: Vec<slint::Image>,
     /// Servers found on the network, the last time it was searched.
     found: Vec<Found>,
     /// The network is being searched.
@@ -648,6 +670,11 @@ fn main() {
         busy: false,
         error: None,
         users: Vec::new(),
+        users_known: false,
+        want_user: None,
+        may_change_picture: HashMap::new(),
+        panel_picture: false,
+        bank: Vec::new(),
         found: Vec::new(),
         searching: false,
         lan: 0,
@@ -892,6 +919,7 @@ impl Jellyfin {
         match self.over.last() {
             Some(Over::Servers) => Some(Picker::Servers),
             Some(Over::Users) => Some(Picker::Users),
+            Some(Over::Pictures) => Some(Picker::Pictures),
             Some(_) => None,
             None if self.session.server().is_none() => Some(Picker::Servers),
             None if self.session.user().is_none() => Some(Picker::Users),
@@ -919,6 +947,8 @@ impl Jellyfin {
         self.starting = false;
         self.error = None;
         self.users.clear();
+        self.users_known = false;
+        self.want_user = None;
         self.trying = None;
         self.codes = false;
         self.over.clear();
@@ -1051,10 +1081,27 @@ impl Jellyfin {
         }
     }
 
-    /// The card of the user `id` has the focus.
+    /// The card of the user `id` has the focus, now or once the cards
+    /// are shown.
     fn focus_user(&mut self, id: &str) {
-        let at = self.cards().iter().position(|c| matches!(&c.open, pick::Open::User { id: k, .. } if k == id));
-        self.nav.row = at.unwrap_or(0);
+        self.want_user = Some(id.to_string());
+        if self.users_known {
+            self.users_shown();
+        }
+    }
+
+    /// "Who's watching?"'s cards are shown: the one wanted focused.
+    fn users_shown(&mut self) {
+        self.users_known = true;
+        // Not in front (the server didn't answer: its servers are): kept
+        // for when it is.
+        if self.picker() != Some(Picker::Users) {
+            return;
+        }
+        if let Some(id) = self.want_user.take() {
+            let at = self.cards().iter().position(|c| matches!(&c.open, pick::Open::User { id: k, .. } if *k == id));
+            self.nav.row = at.unwrap_or(0);
+        }
     }
 
     /// "Who's watching?" over the library, the last one focused.
@@ -1102,7 +1149,9 @@ impl Jellyfin {
         match self.picker() {
             Some(Picker::Servers) => self.discover(),
             Some(Picker::Users) => self.load_users(),
+            Some(Picker::Pictures) => {}
             None => {
+                self.load_account();
                 self.load_views();
                 self.load_section();
                 self.refresh_home_rows();
@@ -1408,6 +1457,12 @@ impl Jellyfin {
     fn load_users(&mut self) {
         self.busy = true;
         self.error = None;
+        self.users_known = false;
+        if system::headless() {
+            // Nothing will answer: those saved are shown, as when the
+            // server can't be reached.
+            self.users_shown();
+        }
         self.ask(
             |api| api.public_users().map(|u| (u, api.quick_connect_enabled().unwrap_or(false))),
             |j, r| {
@@ -1425,6 +1480,8 @@ impl Jellyfin {
                     Err(e @ Error::Status(_)) => j.error = Some(explain(&e)),
                     Err(e) => j.not_answering_now(id, explain(&e)),
                 }
+                // Those saved at least, whatever the answer.
+                j.users_shown();
             },
         );
     }
@@ -1735,6 +1792,7 @@ impl Jellyfin {
         match self.session.user() {
             // Home's rows too, as after a sign-in.
             Some(_) => {
+                self.load_account();
                 self.load_views();
                 self.load_section();
                 self.refresh_home_rows();
@@ -1765,7 +1823,7 @@ impl Jellyfin {
     fn close_over(&mut self) {
         match self.over.pop() {
             // Whatever was being tried is of no use any more.
-            Some(Over::Add | Over::Servers | Over::Users) => {
+            Some(Over::Add | Over::Servers | Over::Users | Over::Pictures) => {
                 self.attempt += 1;
                 self.busy = false;
                 self.trying = None;
@@ -1956,6 +2014,7 @@ impl Jellyfin {
     fn user_changed(&mut self) {
         self.save();
         self.nav = Nav::default();
+        self.load_account();
         self.load_views();
         self.load_section();
         self.refresh_home_rows();
@@ -2137,14 +2196,19 @@ impl Jellyfin {
                     switch: Some(on),
                     ..row(label, if on { "On: asked each time Jellyfin opens" } else { &off }, "", open)
                 };
-                vec![
+                let mut rows = Vec::new();
+                if self.panel_picture {
+                    rows.push(row("Change picture", "Shown here and in Jellyfin's other apps", "", Open::Picture));
+                }
+                rows.extend([
                     row("Switch user", "Someone else on this server, or add one", "", Open::Users),
                     row("Switch server", "Another server, or add one", "", Open::Servers),
                     toggle("Ask who's watching at launch", s.ask_user, format!("Off: Jellyfin opens as {user}"), Open::AskUser),
                     toggle("Ask which server at launch", s.ask_server, format!("Off: Jellyfin opens on {server}"), Open::AskServer),
                     Row { value: server.into(), ..row("Server settings", "Rename it, or remove it", "", Open::ServerSettings) },
                     Row { tone: 3, ..row("Sign out", "", "", Open::SignOut) },
-                ]
+                ]);
+                rows
             }
             Some(Over::ServerSettings) => {
                 let s = self.session.server();
@@ -2166,7 +2230,7 @@ impl Jellyfin {
                 });
                 rows
             }
-            Some(Over::Servers | Over::Users) | None => vec![],
+            Some(Over::Servers | Over::Users | Over::Pictures) | None => vec![],
         }
     }
 
@@ -2284,7 +2348,9 @@ impl Jellyfin {
             // Back from "Who's watching?" shown alone goes to the servers,
             // when there is another one.
             let over = !self.over.is_empty() || self.back_to_servers();
-            return Counts { place, items, footer: !self.pick_footer().is_empty(), over, ..Default::default() };
+            let footer = self.pick_button().is_some() as usize + !self.pick_footer().is_empty() as usize;
+            let columns = if self.picker() == Some(Picker::Pictures) { PICTURE_COLUMNS } else { 0 };
+            return Counts { place, items, footer, columns, over, ..Default::default() };
         }
         let buttons = match place {
             Place::Page => self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count(),
@@ -2321,7 +2387,15 @@ impl Jellyfin {
             Effect::Sort => {}
             Effect::Jump(i) => self.jump(i),
             Effect::Home(r, c) => self.home_open(r, c),
-            Effect::Account => self.open_over(Over::Account),
+            Effect::Account => {
+                let known = self.session.user().and_then(|u| self.may_change_picture.get(&u.id).copied());
+                // Still unknown: not offered this time, asked again.
+                self.panel_picture = known.unwrap_or(false);
+                self.open_over(Over::Account);
+                if known.is_none() {
+                    self.load_account();
+                }
+            }
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent if self.back_to_servers() => self.open_over(Over::Servers),
             Effect::Parent => {
@@ -2364,6 +2438,7 @@ impl Jellyfin {
                 self.save();
             }
             Open::ServerSettings => self.open_over(Over::ServerSettings),
+            Open::Picture => self.open_over(Over::Pictures),
             Open::Rename => {
                 let title = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
                 self.type_text(Typing::Label, title, "");
@@ -2395,7 +2470,8 @@ impl Jellyfin {
     fn cards(&self) -> Vec<pick::Card> {
         let mut cards = match (self.picker(), self.session.server()) {
             (Some(Picker::Servers), _) => pick::server_cards(&self.session, &self.found),
-            (Some(Picker::Users), Some(s)) => pick::user_cards(s, &self.users, self.codes),
+            (Some(Picker::Users), Some(s)) if self.users_known => pick::user_cards(s, &self.users),
+            (Some(Picker::Pictures), _) => pick::picture_cards(&avatars::NAMES),
             _ => Vec::new(),
         };
         for c in &mut cards {
@@ -2419,8 +2495,18 @@ impl Jellyfin {
         match (self.picker(), self.session.server()) {
             (Some(Picker::Servers), _) if self.searching => String::new(),
             (Some(Picker::Servers), _) => "Search again".into(),
-            (Some(Picker::Users), Some(s)) => format!("{} · change server", s.title()),
+            (Some(Picker::Users), Some(s)) if self.users_known => format!("{} · change server", s.title()),
             _ => String::new(),
+        }
+    }
+
+    /// The button under the cards, above the footer: Quick Connect, or
+    /// removing one's picture.
+    fn pick_button(&self) -> Option<pick::Button> {
+        match self.picker() {
+            Some(Picker::Users) if self.users_known => pick::users_button(self.codes),
+            Some(Picker::Pictures) => pick::pictures_button(self.session.user().is_some_and(|u| u.image_tag.is_some())),
+            _ => None,
         }
     }
 
@@ -2428,13 +2514,21 @@ impl Jellyfin {
         if self.busy {
             return;
         }
-        let Some(card) = self.cards().into_iter().nth(i) else {
-            return match self.picker() {
-                Some(Picker::Servers) => self.discover(),
-                _ => self.open_over(Over::Servers),
-            };
+        let cards = self.cards();
+        let n = cards.len();
+        let open = match (cards.into_iter().nth(i), self.pick_button()) {
+            (Some(card), _) => card.open,
+            // Under the cards: the button, then the footer.
+            (None, Some(b)) if i == n => b.open,
+            (None, _) => {
+                return match self.picker() {
+                    Some(Picker::Servers) => self.discover(),
+                    Some(Picker::Pictures) => {}
+                    _ => self.open_over(Over::Servers),
+                }
+            }
         };
-        match card.open {
+        match open {
             pick::Open::Saved(id) => {
                 log::info!("jellyfin: server {id}");
                 self.use_server(&id);
@@ -2449,7 +2543,78 @@ impl Jellyfin {
             pick::Open::User { name, .. } => self.sign_in(name, String::new()),
             pick::Open::Other => self.type_text(Typing::User, self.typed_user.clone(), ""),
             pick::Open::Phone => self.ask_code(),
+            pick::Open::Picture(n) => self.change_picture(avatars::png(n)),
+            pick::Open::RemovePicture => self.change_picture(None),
         }
+    }
+
+    // --------------------------------------------------------- account ----
+
+    /// The signed-in user as the server has them: whether they may change
+    /// their picture, and the picture's version.
+    fn load_account(&mut self) {
+        self.ask(
+            |api| api.account(),
+            |j, r| match r {
+                Ok(a) => j.account_known(a),
+                Err(e) => log::info!("jellyfin: the account: {e}"),
+            },
+        );
+    }
+
+    fn account_known(&mut self, a: Account) {
+        if let Some(id) = self.session.user().map(|u| u.id.clone()) {
+            self.may_change_picture.insert(id, a.may_change_picture);
+        }
+        self.picture_changed(a.image_tag);
+    }
+
+    /// The signed-in user's picture is `tag`'s: kept, and shown wherever
+    /// their old one was.
+    fn picture_changed(&mut self, tag: Option<String>) {
+        let Some(id) = self.session.user().map(|u| u.id.clone()) else { return };
+        if !self.session.set_picture(&id, tag.clone()) {
+            return;
+        }
+        self.save();
+        if let Some(u) = self.users.iter_mut().find(|u| u.id == id) {
+            u.primary_image_tag = tag;
+        }
+        let prefix = format!("{id}#avatar@");
+        self.posters.retain(|k, _| !k.starts_with(&prefix));
+        self.poster_order.retain(|k| !k.starts_with(&prefix));
+        self.posters_failed.forget(&prefix);
+    }
+
+    /// The signed-in user's picture becomes `png`; none: removed.
+    fn change_picture(&mut self, png: Option<&'static [u8]>) {
+        self.busy = true;
+        self.ask(
+            move |api| {
+                match png {
+                    Some(png) => api.set_picture(png)?,
+                    None => api.remove_picture()?,
+                }
+                api.account()
+            },
+            move |j, r| {
+                j.busy = false;
+                match r {
+                    Ok(a) => {
+                        j.account_known(a);
+                        if matches!(j.over.last(), Some(Over::Pictures)) {
+                            j.close_over();
+                            j.nav.pop();
+                        }
+                        j.app.flash(if png.is_some() { "Picture changed" } else { "Picture removed" }, Tone::Info);
+                    }
+                    Err(e) => {
+                        log::warn!("jellyfin: the picture: {e}");
+                        j.app.flash("Couldn't change the picture", Tone::Warning);
+                    }
+                }
+            },
+        );
     }
 
     /// The signed-in user: their picture at `size`, or their initial on
@@ -2477,9 +2642,10 @@ impl Jellyfin {
             .cards()
             .into_iter()
             .map(|c| {
-                let picture = match &c.picture {
-                    Some((id, tag)) => self.picture_of(id, Some(tag), Pic::Avatar, AVATAR).image(),
-                    None => None,
+                let picture = match (&c.picture, &c.open) {
+                    (Some((id, tag)), _) => self.picture_of(id, Some(tag), Pic::Avatar, AVATAR).image(),
+                    (None, pick::Open::Picture(n)) => self.bank_picture(*n),
+                    _ => None,
                 };
                 let [_, r, g, b] = c.colour.to_be_bytes();
                 PickCard {
@@ -2495,9 +2661,22 @@ impl Jellyfin {
             })
             .collect();
         update_model(&self.m_cards, cards);
+        let button = self.pick_button();
+        ui.set_pick_button(button.as_ref().map(|b| b.label).unwrap_or_default().into());
+        ui.set_pick_caption(button.as_ref().map(|b| b.caption).unwrap_or_default().into());
+        ui.set_pick_columns(if self.picker() == Some(Picker::Pictures) { PICTURE_COLUMNS as i32 } else { 0 });
         ui.set_pick_footer(self.pick_footer().into());
         ui.set_pick_searching(self.searching);
         ui.set_focus_index(self.nav.row as i32);
+    }
+
+    /// Picture `n` of the bank, at its size on "Choose a picture".
+    fn bank_picture(&mut self, n: usize) -> Option<slint::Image> {
+        if self.bank.is_empty() {
+            let size = self.on_screen(AVATAR);
+            self.bank = (0..avatars::NAMES.len()).map(|i| avatars::image(i, size)).collect();
+        }
+        self.bank.get(n).cloned()
     }
 
     /// The page of `item`, its seasons or episodes loading.
@@ -3562,10 +3741,16 @@ impl Jellyfin {
             Place::Pick => {
                 (title, info) = match self.picker() {
                     Some(Picker::Servers) => ("Choose your server".into(), if self.found.is_empty() { String::new() } else { "Found on your network".into() }),
+                    Some(Picker::Pictures) => ("Choose a picture".into(), "Shown here and in Jellyfin's other apps.".into()),
+                    _ if !self.users_known => ("Who's watching?".into(), "Loading…".into()),
                     _ => ("Who's watching?".into(), String::new()),
                 };
-                if self.busy {
-                    info = "Connecting…".into();
+                match self.picker() {
+                    Some(Picker::Pictures) if self.busy => info = "Saving your picture…".into(),
+                    // Loading the users: "Loading…" says it already.
+                    Some(Picker::Users) if !self.users_known => {}
+                    _ if self.busy => info = "Connecting…".into(),
+                    _ => {}
                 }
                 empty = self.error.clone().unwrap_or_default();
             }

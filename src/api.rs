@@ -481,6 +481,43 @@ pub fn after(episodes: &[Item], id: &str) -> Option<Item> {
     episodes.get(i + 1).filter(|e| e.kind == Kind::Episode).cloned()
 }
 
+/// The signed-in user, as `Api::account` has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub image_tag: Option<String>,
+    /// An administrator, or allowed to change their own settings.
+    pub may_change_picture: bool,
+}
+
+/// Where user `id`'s picture is sent or removed: Jellyfin 10.9's route,
+/// then 10.8's.
+fn picture_paths(id: &str) -> [String; 2] {
+    [format!("/UserImage?userId={id}"), format!("/Users/{id}/Images/Primary")]
+}
+
+/// The newer route isn't there: the server is older.
+fn older_route(e: &Error) -> bool {
+    matches!(e, Error::Status(404 | 405))
+}
+
+/// `data` in base64 (RFC 4648, padded): how Jellyfin takes a picture.
+pub fn base64(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], chunk.get(1).copied().unwrap_or(0), chunk.get(2).copied().unwrap_or(0)];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -870,6 +907,59 @@ impl Api {
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 
+    /// The signed-in user as the server has them now: their picture's
+    /// version, and whether they may change it.
+    pub fn account(&self) -> Result<Account, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            primary_image_tag: Option<String>,
+            #[serde(default)]
+            policy: Option<Policy>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Policy {
+            #[serde(default)]
+            is_administrator: bool,
+            #[serde(default)]
+            enable_user_preference_access: bool,
+        }
+        let id = self.user_id();
+        if !is_id(id) {
+            return Err(Error::Network("not a user id".into()));
+        }
+        let a: Answer = self.get(&format!("/Users/{id}"))?;
+        let may_change_picture = a.policy.is_some_and(|p| p.is_administrator || p.enable_user_preference_access);
+        Ok(Account { image_tag: a.primary_image_tag.filter(|t| !t.is_empty()), may_change_picture })
+    }
+
+    /// The signed-in user's picture is now `png`.
+    pub fn set_picture(&self, png: &[u8]) -> Result<(), Error> {
+        let body = base64(png);
+        self.picture_route(|url| self.http.post_bytes(url, &self.headers(), "image/png", body.as_bytes(), MAX_JSON))
+    }
+
+    /// The signed-in user has no picture any more.
+    pub fn remove_picture(&self) -> Result<(), Error> {
+        self.picture_route(|url| self.http.delete(url, &self.headers(), MAX_JSON))
+    }
+
+    /// `send` to the user's picture on 10.9 and later, else where 10.8
+    /// keeps it.
+    fn picture_route(&self, send: impl Fn(&str) -> Result<Vec<u8>, Error>) -> Result<(), Error> {
+        let id = self.user_id();
+        if !is_id(id) {
+            return Err(Error::Network("not a user id".into()));
+        }
+        let [new, old] = picture_paths(id);
+        match send(&format!("{}{new}", self.url)) {
+            Err(e) if older_route(&e) => send(&format!("{}{old}", self.url)).map(|_| ()),
+            r => r.map(|_| ()),
+        }
+    }
+
     /// The first backdrop, cropped to fill `width` x `height`.
     pub fn backdrop(&self, id: &str, tag: Option<&str>, width: u32, height: u32) -> Result<Vec<u8>, Error> {
         let url = format!("{}/Items/{id}/Images/Backdrop/0?fillWidth={width}&fillHeight={height}&quality=85{}", self.url, tag_param(tag));
@@ -1011,6 +1101,55 @@ mod tests {
         let u = api.public_users().unwrap();
         assert_eq!((u[0].id.as_str(), u[0].primary_image_tag.as_deref()), ("a1b2", Some("t1")));
         assert_eq!(u[1].primary_image_tag, None);
+    }
+
+    #[test]
+    fn base64_of_known_vectors() {
+        // RFC 4648, section 10.
+        for (plain, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(plain.as_bytes()), coded, "{plain}");
+        }
+        assert_eq!(base64(&[0xFB, 0xFF, 0xBF, 0x00]), "+/+/AA==", "the last two letters");
+        assert_eq!(base64(&[0x89, b'P', b'N', b'G']), "iVBORw==", "a PNG's start");
+    }
+
+    #[test]
+    fn a_picture_goes_to_the_new_route_then_the_old_one() {
+        assert_eq!(picture_paths("ab12"), ["/UserImage?userId=ab12".to_string(), "/Users/ab12/Images/Primary".to_string()]);
+        assert!(older_route(&Error::Status(404)) && older_route(&Error::Status(405)));
+        for no in [Error::Status(400), Error::Status(403), Error::Status(500), Error::Network("refused".into())] {
+            assert!(!older_route(&no), "{no}");
+        }
+        // 10.9 and later: one request, the PNG in base64.
+        let (api, rx) = server(204, "");
+        api.set_picture(b"foo").unwrap();
+        let (line, auth, body) = rx.recv().unwrap();
+        assert!(line.starts_with("POST /UserImage?userId=ab12 "), "{line}");
+        assert!(auth.contains(r#"Token="t0ken""#), "{auth}");
+        assert_eq!(body, "Zm9v");
+        assert!(rx.try_recv().is_err(), "no second try");
+        // 10.8: the new route isn't there, the old one is tried.
+        let (api, rx) = server(404, "");
+        assert_eq!(api.remove_picture(), Err(Error::Status(404)));
+        assert!(rx.recv().unwrap().0.starts_with("DELETE /UserImage?userId=ab12 "));
+        assert!(rx.recv().unwrap().0.starts_with("DELETE /Users/ab12/Images/Primary "));
+        // Refused: not tried elsewhere.
+        let (api, rx) = server(403, "");
+        assert_eq!(api.set_picture(b"x"), Err(Error::Status(403)));
+        rx.recv().unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "asked once");
+    }
+
+    #[test]
+    fn who_may_change_their_picture() {
+        let policy = |p: &'static str| server(200, p).0.account().unwrap().may_change_picture;
+        assert!(policy(r#"{"Policy":{"IsAdministrator":true,"EnableUserPreferenceAccess":false}}"#));
+        assert!(policy(r#"{"Policy":{"IsAdministrator":false,"EnableUserPreferenceAccess":true}}"#));
+        assert!(!policy(r#"{"Policy":{"IsAdministrator":false,"EnableUserPreferenceAccess":false}}"#));
+        assert!(!policy(r#"{"Name":"Ana"}"#), "not said: not offered");
+        let (api, rx) = server(200, r#"{"PrimaryImageTag":"t2","Policy":{}}"#);
+        assert_eq!(api.account().unwrap(), Account { image_tag: Some("t2".into()), may_change_picture: false });
+        assert!(rx.recv().unwrap().0.starts_with("GET /Users/ab12 "));
     }
 
     #[test]

@@ -241,6 +241,12 @@ impl Failures {
         self.retry.remove(key);
     }
 
+    /// Those whose key starts with `prefix` are asked for again.
+    pub fn forget(&mut self, prefix: &str) {
+        self.lasting.retain(|k| !k.starts_with(prefix));
+        self.retry.retain(|k, _| !k.starts_with(prefix));
+    }
+
     pub fn clear(&mut self) {
         self.lasting.clear();
         self.retry.clear();

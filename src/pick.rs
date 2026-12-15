@@ -11,7 +11,12 @@ pub const SERVER: i32 = 0;
 pub const USER: i32 = 1;
 pub const ADD: i32 = 2;
 pub const OTHER: i32 = 3;
-pub const PHONE: i32 = 4;
+/// A picture of the bank (src/avatars.rs), to choose as one's own.
+pub const BANK: i32 = 4;
+
+/// Under "Who's watching?"'s cards, when the server takes codes.
+pub const QUICK_CONNECT: &str = "Sign in with Quick Connect";
+pub const QUICK_CONNECT_CAPTION: &str = "Approve this TV from the Jellyfin app on your phone or computer.";
 
 /// Names and addresses from the network are untrusted: at most this long.
 const MAX_LABEL: usize = 40;
@@ -35,6 +40,18 @@ pub enum Open {
     Other,
     /// Quick Connect.
     Phone,
+    /// Picture `i` of the bank, as the signed-in user's.
+    Picture(usize),
+    /// No picture for the signed-in user.
+    RemovePicture,
+}
+
+/// A button under a picker's cards, with a line under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub label: &'static str,
+    pub caption: &'static str,
+    pub open: Open,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +82,16 @@ impl Card {
             ..Card::new(USER, name, open)
         }
     }
+
+    /// A picture's name, in `detail`: not drawn, for the logs and tests.
+    fn named(mut self, name: &str) -> Self {
+        self.detail = name.into();
+        self
+    }
 }
+
+/// Behind a picture of the bank while it is drawn.
+const BANK_GROUND: u32 = 0x2A2733;
 
 /// `s` without control characters, cut to `MAX_LABEL` characters.
 fn short(s: &str) -> String {
@@ -109,8 +135,8 @@ pub fn server_cards(session: &Session, found: &[Found]) -> Vec<Card> {
 }
 
 /// Those signed in on `server` (or who were), then its other public users,
-/// then "Other", then "Use your phone" when the server takes codes.
-pub fn user_cards(server: &SavedServer, public: &[PublicUser], codes: bool) -> Vec<Card> {
+/// then "Other", always last.
+pub fn user_cards(server: &SavedServer, public: &[PublicUser]) -> Vec<Card> {
     let password = |id: &str, name: &str| public.iter().find(|p| same(&p.id, &p.name, id, name)).is_none_or(|p| p.has_password);
     let mut cards: Vec<Card> = server
         .users
@@ -130,10 +156,22 @@ pub fn user_cards(server: &SavedServer, public: &[PublicUser], codes: bool) -> V
         cards.push(Card::user(&p.id, &p.name, p.primary_image_tag.as_deref(), open));
     }
     cards.push(Card::new(OTHER, "Other", Open::Other));
-    if codes {
-        cards.push(Card::new(PHONE, "Use your phone", Open::Phone));
-    }
     cards
+}
+
+/// Under "Who's watching?"'s cards when the server takes codes.
+pub fn users_button(codes: bool) -> Option<Button> {
+    codes.then_some(Button { label: QUICK_CONNECT, caption: QUICK_CONNECT_CAPTION, open: Open::Phone })
+}
+
+/// "Choose a picture": the bank's, in its order.
+pub fn picture_cards(names: &[&str]) -> Vec<Card> {
+    names.iter().enumerate().map(|(i, name)| Card { colour: BANK_GROUND, ..Card::new(BANK, "", Open::Picture(i)) }.named(name)).collect()
+}
+
+/// Under the pictures, when the user has one.
+pub fn pictures_button(has_picture: bool) -> Option<Button> {
+    has_picture.then_some(Button { label: "Remove picture", caption: "", open: Open::RemovePicture })
 }
 
 /// The same user: by id, or by name when one has no id.
@@ -202,16 +240,33 @@ mod tests {
         s.signed_in(User { id: "u-ana".into(), name: "Ana".into(), token: "t".into(), image_tag: Some("tag".into()) });
         let server = s.server().unwrap().clone();
         let public = |id: &str, name: &str, has_password| PublicUser { id: id.into(), name: name.into(), has_password, primary_image_tag: None };
-        let cards = user_cards(&server, &[public("u-ana", "Ana", true), public("u-leo", "Leo", false)], true);
+        let cards = user_cards(&server, &[public("u-ana", "Ana", true), public("u-leo", "Leo", false)]);
         let labels: Vec<&str> = cards.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Ana", "Leo", "Other", "Use your phone"]);
-        assert_eq!(cards.iter().map(|c| c.kind).collect::<Vec<_>>(), [USER, USER, OTHER, PHONE]);
+        assert_eq!(labels, ["Ana", "Leo", "Other"]);
+        assert_eq!(cards.iter().map(|c| c.kind).collect::<Vec<_>>(), [USER, USER, OTHER]);
         assert_eq!(cards[0].open, Open::User { id: "u-ana".into(), name: "Ana".into(), signed_in: true, password: true });
         assert_eq!(cards[0].picture, Some(("u-ana".into(), "tag".into())));
         assert_eq!(cards[1].open, Open::User { id: "u-leo".into(), name: "Leo".into(), signed_in: false, password: false });
         assert_eq!((cards[1].initial.as_str(), cards[1].picture.clone()), ("L", None));
-        let without = user_cards(&server, &[], false);
-        assert_eq!(without.last().unwrap().kind, OTHER, "no codes: no phone");
+        let saved = user_cards(&server, &[]);
+        assert_eq!(saved.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Ana", "Other"], "the server didn't answer");
+    }
+
+    #[test]
+    fn quick_connect_is_a_button_under_the_cards() {
+        let b = users_button(true).unwrap();
+        assert_eq!((b.label, b.open), (QUICK_CONNECT, Open::Phone));
+        assert!(!b.caption.is_empty());
+        assert_eq!(users_button(false), None, "the server takes no codes");
+    }
+
+    #[test]
+    fn the_bank_then_remove() {
+        let cards = picture_cards(&["fox", "cat"]);
+        assert_eq!(cards.iter().map(|c| (c.kind, c.open.clone())).collect::<Vec<_>>(), [(BANK, Open::Picture(0)), (BANK, Open::Picture(1))]);
+        assert_eq!((cards[1].label.as_str(), cards[1].detail.as_str()), ("", "cat"));
+        assert_eq!(pictures_button(true).map(|b| b.open), Some(Open::RemovePicture));
+        assert_eq!(pictures_button(false), None, "no picture to remove");
     }
 
     #[test]
@@ -219,7 +274,7 @@ mod tests {
         let mut s = session();
         s.signed_in(User { id: "u-ana".into(), name: "Ana".into(), token: "t".into(), image_tag: None });
         s.expire("u-ana");
-        let cards = user_cards(s.server().unwrap(), &[], false);
+        let cards = user_cards(s.server().unwrap(), &[]);
         assert_eq!(cards[0].badge, "Sign in again");
         assert!(matches!(cards[0].open, Open::User { signed_in: false, password: true, .. }));
     }
