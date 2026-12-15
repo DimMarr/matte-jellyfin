@@ -16,6 +16,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The cast and crew of a film or an episode, as photos under its buttons;
   a show has a "Cast & crew" button. OK on a person opens their films and
   shows on the server.
+- Favorites: "Add to favorites" and "Remove from favorites" on a film,
+  show, episode or collection's page, a heart on the poster of each
+  favorite, and a Favorites row on Home.
 
 ## [0.5.0] - 2026-12-15
 

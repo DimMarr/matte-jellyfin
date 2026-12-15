@@ -943,6 +943,25 @@ impl Api {
         self.post(&format!("/UserItems/{id}/UserData?userId={}", self.user_id()), &body).map(|_| ())
     }
 
+    /// Add `id` to the user's favorites, or take it off.
+    pub fn set_favorite(&self, id: &str, on: bool) -> Result<(), Error> {
+        let url = format!("{}/UserFavoriteItems/{id}?userId={}", self.url, self.user_id());
+        if on {
+            self.http.post(&url, &self.headers(), "{}", MAX_JSON).map(|_| ())
+        } else {
+            self.http.delete(&url, &self.headers(), MAX_JSON).map(|_| ())
+        }
+    }
+
+    /// The films and shows the user marked as favorites, by name.
+    pub fn favorites(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes=Movie,Series&recursive=true&isFavorite=true&sortBy=SortName&sortOrder=Ascending\
+             &limit={limit}&collapseBoxSetItems=false&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
         self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }

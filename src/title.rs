@@ -161,13 +161,7 @@ mod tests {
     }
 
     fn audio(language: &str, channels: u32, spatial: &str) -> MediaStream {
-        MediaStream {
-            kind: "Audio".into(),
-            language: language.into(),
-            channels: Some(channels),
-            audio_spatial_format: spatial.into(),
-            ..Default::default()
-        }
+        MediaStream { kind: "Audio".into(), language: language.into(), channels: Some(channels), audio_spatial_format: spatial.into(), ..Default::default() }
     }
 
     fn person(id: &str, kind: &str, role: &str) -> Person {

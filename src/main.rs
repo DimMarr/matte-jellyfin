@@ -148,11 +148,23 @@ enum ShelfKind {
     /// What was left in the middle, films and episodes, then the next
     /// episode of each show being watched: OK plays it.
     NextUp,
+    /// The films and shows marked as favorites, by name: OK plays a film,
+    /// opens a show.
+    Favorites,
 }
+
+/// A heart, on the 24 by 24 grid of the theme's icons.
+const HEART: &str = "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
 
 /// Home's featured titles, and Next up's cards.
 const FEATURED: usize = 8;
 const NEXT_UP: usize = 12;
+/// How many favorites Home's row shows.
+const FAVORITES: usize = 24;
+/// From one of Home's rows to the next, and how far the rows slide up
+/// (the featured title leaving) once the focus is past the first.
+const HOME_ROW_PITCH: f32 = 350.0;
+const HOME_LIFT: f32 = 440.0;
 /// How long a featured title stays before the next, as on the system's
 /// Home (unless Watch has the focus).
 const FEATURED_EVERY: Duration = Duration::from_secs(10);
@@ -238,6 +250,8 @@ enum Act {
     Play(Item, u64),
     /// Mark it watched (true) or unwatched.
     Mark(bool),
+    /// Add it to the favorites (true) or take it off.
+    Favorite(bool),
     Retry,
     /// Open the season, episode, film or person.
     Child(usize),
@@ -568,6 +582,8 @@ struct Jellyfin {
     playing: Option<Playing>,
     /// Marks are being sent: another waits.
     marking: bool,
+    /// A favorite is being saved: another waits.
+    favoriting: bool,
     /// A title was chosen and its details are on their way: a second OK
     /// doesn't start it twice.
     starting: bool,
@@ -739,6 +755,7 @@ fn main() {
         playing: None,
         starting: false,
         marking: false,
+        favoriting: false,
         tell: None,
         ticker: slint::Timer::default(),
         backdrop_wanted: None,
@@ -1457,9 +1474,18 @@ impl Jellyfin {
                     }
                 }
                 up.truncate(NEXT_UP);
+                let favorites = match api.favorites(FAVORITES) {
+                    Ok(l) => l.items,
+                    Err(e) => {
+                        log::info!("jellyfin: Home, favorites: {}", explain(&e));
+                        failed = Some(e);
+                        Vec::new()
+                    }
+                };
                 let rows = vec![
                     Shelf { title: String::new(), kind: ShelfKind::Featured, items: featured },
                     Shelf { title: "Continue watching".into(), kind: ShelfKind::NextUp, items: up },
+                    Shelf { title: "Favorites".into(), kind: ShelfKind::Favorites, items: favorites },
                 ];
                 match failed {
                     Some(e) if rows.iter().all(|r| r.items.is_empty()) => Err(e),
@@ -1502,7 +1528,8 @@ impl Jellyfin {
         // Watch as on the system's Home: a film plays, a show opens.
         match s.kind {
             ShelfKind::Featured if item.kind != Kind::Movie => self.open(item, String::new()),
-            ShelfKind::Featured | ShelfKind::NextUp => {
+            ShelfKind::Favorites if item.kind != Kind::Movie => self.open(item, String::new()),
+            ShelfKind::Featured | ShelfKind::NextUp | ShelfKind::Favorites => {
                 let at = item.resume_ms();
                 self.play(item, at);
             }
@@ -2407,6 +2434,12 @@ impl Jellyfin {
                 rows.push((row("Cast & crew", "", "", ""), Act::Cast));
             }
         }
+        if matches!(p.item.kind, Kind::Movie | Kind::Series | Kind::Episode | Kind::BoxSet) {
+            rows.push(match p.item.favorite() {
+                true => (row("Remove from favorites", "", "", "heart-solid"), Act::Favorite(false)),
+                false => (row("Add to favorites", "", "", "heart"), Act::Favorite(true)),
+            });
+        }
         if p.playable() && p.children.is_empty() {
             return rows;
         }
@@ -2847,7 +2880,9 @@ impl Jellyfin {
     /// The seasons or episodes of page `i`, again: what is shown stays
     /// until they come.
     fn load_children_at(&mut self, i: usize) {
-        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person) && !p.cast) else { return };
+        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person) && !p.cast) else {
+            return;
+        };
         p.loading = true;
         p.error = None;
         let (id, kind, series) = (p.item.id.clone(), p.item.kind, p.series.clone());
@@ -2886,6 +2921,10 @@ impl Jellyfin {
             Act::Mark(watched) => {
                 let item = p.item.clone();
                 self.mark(item, watched);
+            }
+            Act::Favorite(on) => {
+                let id = p.item.id.clone();
+                self.favorite(id, on);
             }
             Act::Child(c) => {
                 let Some(c) = p.children.get(c).cloned() else { return };
@@ -2931,6 +2970,45 @@ impl Jellyfin {
                 }
                 // Part of it may have been done.
                 j.refresh_pages();
+            },
+        );
+    }
+
+    /// Add the item `id` to the favorites (or take it off) on the server,
+    /// then on every copy of it shown.
+    fn favorite(&mut self, id: String, on: bool) {
+        if self.favoriting {
+            return self.app.flash("Still saving the last one", Tone::Info);
+        }
+        self.favoriting = true;
+        let of = id.clone();
+        self.ask(
+            move |api| api.set_favorite(&id, on),
+            move |j, r| {
+                j.favoriting = false;
+                match r {
+                    Ok(()) => {
+                        j.app.flash(if on { "Added to favorites" } else { "Removed from favorites" }, Tone::Success);
+                        let put = |i: &mut Item| {
+                            if i.id == of {
+                                i.set_favorite(on);
+                            }
+                        };
+                        j.libraries.iter_mut().flat_map(|l| l.items.iter_mut()).for_each(put);
+                        for p in &mut j.pages {
+                            put(&mut p.item);
+                            p.children.iter_mut().for_each(put);
+                        }
+                        for s in &mut j.home.rows {
+                            s.items.iter_mut().for_each(put);
+                        }
+                        // The Favorites row changed.
+                        if j.home.loaded {
+                            j.load_home();
+                        }
+                    }
+                    Err(e) => j.app.flash(explain(&e), Tone::Warning),
+                }
             },
         );
     }
@@ -3356,10 +3434,12 @@ impl Jellyfin {
             .filter(|(_, a)| !matches!(a, Act::Child(_)))
             .map(|(r, _)| PageButton {
                 label: r.label.as_str().into(),
+                filled: r.icon == "heart-solid",
                 icon: match r.icon {
                     "play" => icons.get_play(),
                     "restart" => icons.get_restart(),
                     "check" => icons.get_check(),
+                    "heart" | "heart-solid" => HEART.into(),
                     _ => Default::default(),
                 },
                 caption: r.description.as_str().into(),
@@ -3442,6 +3522,7 @@ impl Jellyfin {
                     loading,
                     progress: c.progress(),
                     watched: c.played() && c.kind != Kind::Season,
+                    favorite: c.favorite() && c.kind != Kind::Season,
                 }
             })
             .collect();
@@ -3452,7 +3533,9 @@ impl Jellyfin {
                 let d = p.details.as_ref();
                 PageFacts {
                     facts: d.map(title::facts).unwrap_or_default().into(),
-                    badges: ModelRc::new(VecModel::from(d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>())),
+                    badges: ModelRc::new(VecModel::from(
+                        d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>(),
+                    )),
                     tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
                     warning: p.cannot_play().map(|w| format!("May not play on this box: {w}")).unwrap_or_default().into(),
                 }
@@ -3697,39 +3780,68 @@ impl Jellyfin {
         Some((self.nav.home_cols.first().copied().unwrap_or(0).min(n.saturating_sub(1)), n))
     }
 
-    /// Next up's cards, placed (the row slid to keep the focused one in
-    /// view); the focused card's index, and whether Watch has the focus.
+    /// Home's rows under the featured title (Next up, Favorites), their
+    /// cards placed (each row slid to keep its focused card in view); the
+    /// focused card's index in the cards, and whether Watch has the focus.
     fn home_cards(&mut self) -> (Vec<HomeHead>, Vec<HomeCard>, i32, bool) {
         self.scroll = 0.0;
         let row = self.nav.home_row.min(self.home.rows.len().saturating_sub(1));
         let on_watch = self.nav.in_content && row == 0 && self.featured().is_some();
-        let Some(r) = self.home.rows.iter().position(|s| s.kind == ShelfKind::NextUp) else {
-            return (Vec::new(), Vec::new(), -1, on_watch);
-        };
-        let items = self.home.rows[r].items.clone();
-        let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
-        // The focus moves right until the third card, then the row.
-        let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
-        let mut cards = Vec::new();
-        for (c, i) in items.iter().enumerate() {
-            let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { Picture::Coming };
-            let (has_poster, poster, loading) = picture.tile();
-            let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
-            let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
-                (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
-                    let at = format!("S{s} · E{e}");
-                    (i.series_name.clone(), left.map(|l| format!("{at} · {l}")).unwrap_or(at))
+        let shelves: Vec<usize> = (0..self.home.rows.len()).filter(|&r| self.home.rows[r].kind != ShelfKind::Featured).collect();
+        let lift = self.home_lift();
+        let (mut heads, mut cards, mut focus) = (Vec::new(), Vec::new(), -1);
+        for (k, &r) in shelves.iter().enumerate() {
+            let y = k as f32 * HOME_ROW_PITCH - lift;
+            let kind = self.home.rows[r].kind;
+            let items = self.home.rows[r].items.clone();
+            let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
+            // The focus moves right until the third card, then the row.
+            let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
+            for (c, i) in items.iter().enumerate() {
+                let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { Picture::Coming };
+                let (has_poster, poster, loading) = picture.tile();
+                let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
+                let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
+                    (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
+                        let at = format!("S{s} · E{e}");
+                        (i.series_name.clone(), left.map(|l| format!("{at} · {l}")).unwrap_or(at))
+                    }
+                    _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
+                };
+                cards.push(HomeCard {
+                    tile: PosterTile {
+                        title: name.into(),
+                        subtitle: sub.into(),
+                        has_poster,
+                        poster,
+                        loading,
+                        progress: i.progress(),
+                        watched: false,
+                        // The row says so already.
+                        favorite: i.favorite() && kind != ShelfKind::Favorites,
+                    },
+                    x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
+                    y,
+                });
+                if self.nav.in_content && row == r && c == col {
+                    focus = cards.len() as i32 - 1;
                 }
-                _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
-            };
-            cards.push(HomeCard {
-                tile: PosterTile { title: name.into(), subtitle: sub.into(), has_poster, poster, loading, progress: i.progress(), watched: false },
-                x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
-                y: 0.0,
-            });
+            }
+            heads.push(HomeHead { title: self.home.rows[r].title.clone().into(), y });
         }
-        let focus = if self.nav.in_content && row == r { col as i32 } else { -1 };
-        (vec![HomeHead { title: self.home.rows[r].title.clone().into(), y: 0.0 }], cards, focus, on_watch)
+        (heads, cards, focus, on_watch)
+    }
+
+    /// How far Home's rows slide up: once the focus is on the second, the
+    /// featured title is out of the way.
+    fn home_lift(&self) -> f32 {
+        let past_first = self.nav.in_content
+            && self.home.rows.iter().enumerate().filter(|(_, s)| s.kind != ShelfKind::Featured).skip(1).any(|(r, _)| r == self.nav.home_row);
+        if past_first {
+            HOME_LIFT
+        } else {
+            0.0
+        }
     }
 
     /// The next featured title, every `FEATURED_EVERY`, while Home is on
@@ -3750,7 +3862,8 @@ impl Jellyfin {
         if !self.featured_timer.running() {
             self.featured_timer.start(slint::TimerMode::Repeated, FEATURED_EVERY, || with(|j| j.featured_turn()));
         }
-        let shown = self.featured_shown();
+        // Slid out of the way by the rows under it.
+        let shown = self.featured_shown().filter(|_| self.home_lift() == 0.0);
         ui.set_featured_count(shown.map_or(0, |(_, n)| n as i32));
         ui.set_featured_index(shown.map_or(0, |(i, _)| i as i32));
         let item = shown.and_then(|(i, _)| self.featured().map(|f| f.items[i].clone()));
@@ -4061,6 +4174,7 @@ impl Jellyfin {
                         loading,
                         progress: i.progress(),
                         watched: i.played(),
+                        favorite: i.favorite(),
                     }
                 })
                 .collect();

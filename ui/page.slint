@@ -13,6 +13,8 @@ import { PosterTile, Poster } from "poster.slint";
 export struct PageButton {
     label: string,
     icon: string,
+    // Drawn solid rather than outlined (Play, a heart).
+    filled: bool,
     // Said beside the buttons while it is focused: what it plays.
     caption: string,
 }
@@ -54,7 +56,7 @@ component Pill {
         Icon {
             y: (parent.height - self.height) / 2;
             data: root.button.icon;
-            filled: root.button.icon == Icons.play;
+            filled: root.button.filled || root.button.icon == Icons.play;
             size: 26px;
             color: root.focused ? Theme.ground : Theme.text;
         }

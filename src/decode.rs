@@ -8,17 +8,34 @@
 use crate::api::MediaStream;
 
 /// Containers (FFmpeg's names, as the server lists them) the player opens.
-const CONTAINERS: &[&str] = &[
-    "matroska", "webm", "mov", "mp4", "m4v", "avi", "mpegts", "ts", "m2ts", "mpeg", "mpg", "flv", "ogg", "ogv", "asf", "wmv", "3gp",
-];
+const CONTAINERS: &[&str] = &["matroska", "webm", "mov", "mp4", "m4v", "avi", "mpegts", "ts", "m2ts", "mpeg", "mpg", "flv", "ogg", "ogv", "asf", "wmv", "3gp"];
 
 /// Video codecs decoded, by GPU or in software.
 const VIDEO: &[&str] = &["h264", "hevc", "mpeg2video", "mpeg4", "mpeg1video", "vp8", "vp9", "av1", "vc1", "wmv3", "msmpeg4v3", "mjpeg"];
 
 /// Audio codecs decoded. DTS is the core only: see `lossless_dts`.
 const AUDIO: &[&str] = &[
-    "aac", "mp3", "mp2", "ac3", "eac3", "flac", "opus", "vorbis", "alac", "dts", "wmav2", "wmapro", "wmav1", "pcm_s16le", "pcm_s24le", "pcm_s32le",
-    "pcm_s16be", "pcm_s24be", "pcm_u8", "pcm_bluray", "pcm_dvd",
+    "aac",
+    "mp3",
+    "mp2",
+    "ac3",
+    "eac3",
+    "flac",
+    "opus",
+    "vorbis",
+    "alac",
+    "dts",
+    "wmav2",
+    "wmapro",
+    "wmav1",
+    "pcm_s16le",
+    "pcm_s24le",
+    "pcm_s32le",
+    "pcm_s16be",
+    "pcm_s24be",
+    "pcm_u8",
+    "pcm_bluray",
+    "pcm_dvd",
 ];
 
 /// What a viewer would call a codec in a sentence.

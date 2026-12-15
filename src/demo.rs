@@ -125,6 +125,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                     shows().into_iter().chain(films.iter().rev().cloned()).filter(|i| i.has_backdrop()).take(crate::FEATURED).collect(),
                 ),
                 shelf("Continue watching", crate::ShelfKind::NextUp, vec![resumed.clone(), eps[1].clone(), eps[3].clone()]),
+                shelf("Favorites", crate::ShelfKind::Favorites, films.iter().chain(shows().iter()).filter(|i| i.favorite()).cloned().collect()),
             ];
             (j.home.loaded, j.home.loading) = (true, false);
             // Continue watching's pictures (16:9): an episode's still, a
@@ -136,6 +137,10 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                     _ => format!("{}#backdrop@{w}x{h}", i.id),
                 };
                 j.posters.insert(key, Some(still_at(w, h, n)));
+            }
+            // Favorites' backdrops too.
+            for (n, i) in j.home.rows[2].items.iter().filter(|i| i.has_backdrop()).enumerate() {
+                j.posters.insert(format!("{}#backdrop@{w}x{h}", i.id), Some(still_at(w, h, n + 3)));
             }
             // The featured title's backdrop, as if it had loaded.
             j.backdrop_shown = Some(backdrop());
@@ -258,6 +263,7 @@ fn films() -> Vec<Item> {
                 "UserData": {
                     "PlaybackPositionTicks": if n == 1 { HOUR } else { 0 },
                     "Played": n == 2,
+                    "IsFavorite": matches!(n, 0 | 3 | 4 | 8),
                 },
             }))
         })
@@ -277,7 +283,7 @@ fn shows() -> Vec<Item> {
                 "Overview": "A show from the made-up server.",
                 "ImageTags": {"Primary": "t"},
                 "BackdropImageTags": ["b"],
-                "UserData": {"UnplayedItemCount": n * 3},
+                "UserData": {"UnplayedItemCount": n * 3, "IsFavorite": n == 1},
             }))
         })
         .collect()

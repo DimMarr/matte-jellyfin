@@ -299,8 +299,9 @@ export component BrowseView {
     // Next up: 16:9 cards, the row slides to keep the focused one in view.
     for h in root.home-heads: Text {
         x: Theme.margin-x;
-        y: root.next-up-top;
+        y: root.next-up-top + h.y;
         visible: root.home;
+        animate y { duration: Theme.row-scroll; easing: Theme.ease; }
         text: h.title;
         color: Theme.text;
         font-family: Theme.ui-font;
@@ -309,9 +310,9 @@ export component BrowseView {
     }
     for c[i] in root.home-cards: Poster {
         x: c.x;
-        y: root.next-up-top + 56px;
+        y: root.next-up-top + 56px + c.y;
         visible: root.home;
-        animate x { duration: Theme.row-scroll; easing: Theme.ease; }
+        animate x, y { duration: Theme.row-scroll; easing: Theme.ease; }
         picture-width: 352px;
         picture-height: 198px;
         tile: c.tile;

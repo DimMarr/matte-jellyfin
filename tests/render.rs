@@ -8,6 +8,8 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 /// Leo's colour, from the palette of users without a picture.
 const LEO: [u8; 3] = [0x6A, 0x4B, 0xC4];
+/// A favorite's heart.
+const HEART: [u8; 3] = [0xFF, 0x7A, 0x7A];
 
 /// Run `script` and shoot the screen: the picture and what the app logged
 /// (what it asked the shell for).
@@ -351,4 +353,15 @@ fn the_cast_opens_a_persons_titles() {
     // Back goes to the film's page, the cast card it was opened from focused.
     let (p, _) = render("person-back", "library-demo right down ok film-demo down ok page-demo back");
     assert_eq!(pixel(&p, 84, 800), FOCUS, "the cast card is focused again");
+}
+
+#[test]
+fn favorites_are_a_row_on_home_and_a_heart_on_the_poster() {
+    // Down: Watch, Continue watching, then Favorites, the rows slid up.
+    let (p, _) = render("favorites-row", "library-demo home-demo down down down");
+    assert_eq!(pixel(&p, 80, 730), FOCUS, "the first favorite's ring");
+    // Films: Arrival is a favorite, Blade Runner 2049 isn't.
+    let (p, _) = render("favorite-heart", "library-demo right down");
+    assert_eq!(pixel(&p, 118, 274), HEART, "Arrival's heart");
+    assert_ne!(pixel(&p, 390, 274), HEART, "Blade Runner 2049 has none");
 }
