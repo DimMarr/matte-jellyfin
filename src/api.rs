@@ -197,7 +197,7 @@ pub struct MediaSource {
     /// What `PlaybackInfo` says: the file can be played as it is, with the
     /// device profile it was given.
     pub supports_direct_play: bool,
-    /// Where the server's own conversion of it is (HLS), a path on the
+    /// Where the server's own conversion of it is (one Matroska stream), a path on the
     /// server: never followed as it is, see `Api::transcoding_url`.
     #[serde(deserialize_with = "or_default")]
     pub transcoding_url: String,
@@ -224,7 +224,7 @@ pub enum Method {
     /// The file itself, as it is.
     #[default]
     DirectPlay,
-    /// What the server converts of it (HLS).
+    /// What the server converts of it.
     Transcode,
 }
 
@@ -1252,7 +1252,15 @@ impl Api {
     /// `profile` (`decode::device_profile`): as it is, or converted, and at
     /// which URL. `audio` and `subtitle` are the streams (Jellyfin's index)
     /// the viewer wants, so that it converts what they need, not the first.
-    pub fn playback_info(&self, id: &str, profile: &serde_json::Value, audio: Option<i64>, subtitle: Option<i64>) -> Result<PlaybackInfo, Error> {
+    /// `start_ms`: where a conversion starts (it can't be sought into).
+    pub fn playback_info(
+        &self,
+        id: &str,
+        profile: &serde_json::Value,
+        start_ms: u64,
+        audio: Option<i64>,
+        subtitle: Option<i64>,
+    ) -> Result<PlaybackInfo, Error> {
         if !is_id(id) {
             return Err(Error::Network("not an item id".into()));
         }
@@ -1268,6 +1276,9 @@ impl Api {
             "AllowAudioStreamCopy": true,
             "AutoOpenLiveStream": false,
         });
+        if start_ms > 0 {
+            body["StartTimeTicks"] = start_ms.saturating_mul(TICKS_PER_MS).into();
+        }
         if let Some(i) = audio {
             body["AudioStreamIndex"] = i.into();
         }
@@ -1640,33 +1651,33 @@ mod tests {
     fn playback_info_asks_with_the_box_profile_and_reads_both_answers() {
         let direct = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","Container":"mkv","SupportsDirectPlay":true,"TranscodingUrl":null}]}"#;
         let (api, rx) = server(200, direct);
-        let i = api.playback_info("00ff", &crate::decode::device_profile(), Some(2), None).unwrap();
+        let i = api.playback_info("00ff", &crate::decode::device_profile(), 0, Some(2), None).unwrap();
         let (line, _, body) = rx.recv().unwrap();
         assert!(line.starts_with("POST /Items/00ff/PlaybackInfo?userId=ab12 "), "{line}");
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!((&v["AudioStreamIndex"], v.get("SubtitleStreamIndex")), (&2.into(), None));
-        assert_eq!(v["DeviceProfile"]["TranscodingProfiles"][0]["Protocol"], "hls");
+        assert_eq!(v["DeviceProfile"]["TranscodingProfiles"][0]["Protocol"], "http");
         assert_eq!((i.play_session_id.as_str(), i.media_sources[0].supports_direct_play), ("ps1", true));
         assert!(i.media_sources[0].transcoding_url.is_empty());
         let converted = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
-            "TranscodingUrl":"/videos/00ff/master.m3u8?PlaySessionId=ps2&api_key=secret",
+            "TranscodingUrl":"/videos/00ff/stream.mkv?PlaySessionId=ps2&api_key=secret",
             "MediaStreams":[{"Type":"Subtitle","Index":3,"DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt"}]}]}"#;
-        let i = server(200, converted).0.playback_info("00ff", &crate::decode::device_profile(), None, Some(3)).unwrap();
+        let i = server(200, converted).0.playback_info("00ff", &crate::decode::device_profile(), 0, None, Some(3)).unwrap();
         let s = &i.media_sources[0];
         assert!(!s.supports_direct_play);
         assert_eq!(s.media_streams[0].delivery_url, "/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt");
         // An answer that makes no sense is an error: played as it is then.
-        assert!(server(200, "not json").0.playback_info("00ff", &serde_json::json!({}), None, None).is_err());
+        assert!(server(200, "not json").0.playback_info("00ff", &serde_json::json!({}), 0, None, None).is_err());
     }
 
     #[test]
     fn only_a_path_on_the_server_is_followed_and_without_its_token() {
         let api = Api::new(Client::default(), "http://nas:8096/jf", "dev-1", None);
         assert_eq!(
-            api.server_url("/videos/00ff/master.m3u8?DeviceId=d&api_key=secret&PlaySessionId=p&ApiKey=x").as_deref(),
-            Some("http://nas:8096/jf/videos/00ff/master.m3u8?DeviceId=d&PlaySessionId=p")
+            api.server_url("/videos/00ff/stream.mkv?DeviceId=d&api_key=secret&PlaySessionId=p&ApiKey=x").as_deref(),
+            Some("http://nas:8096/jf/videos/00ff/stream.mkv?DeviceId=d&PlaySessionId=p")
         );
-        assert_eq!(api.server_url("/videos/a/master.m3u8?api_key=s").as_deref(), Some("http://nas:8096/jf/videos/a/master.m3u8"));
+        assert_eq!(api.server_url("/videos/a/stream.mkv?api_key=s").as_deref(), Some("http://nas:8096/jf/videos/a/stream.mkv"));
         for bad in [
             "",
             "videos/a",
@@ -1682,7 +1693,7 @@ mod tests {
             assert_eq!(api.server_url(bad), None, "{bad:?}");
         }
         // A URL in a value of the query stays a value.
-        assert!(api.server_url("/videos/a/master.m3u8?next=http://x.example/").is_some());
+        assert!(api.server_url("/videos/a/stream.mkv?next=http://x.example/").is_some());
     }
 
     fn episode(id: &str, season: u32, n: u32) -> Item {

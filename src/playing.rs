@@ -39,7 +39,7 @@ pub struct Fetched {
 /// the user's settings (`known` when the server can't be asked now) and the
 /// viewer's `over` choose (on a worker thread). The poster is best effort:
 /// without it, About shows the rest.
-pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage, over: Override, known: Prefs) -> Result<Fetched, matte_http::Error> {
+pub fn fetch(api: &Api, item: &Item, at_ms: u64, cache: &CacheStorage, over: Override, known: Prefs) -> Result<Fetched, matte_http::Error> {
     let details = api.details(&item.id)?;
     let poster = poster(api, item, cache);
     // Their settings as they are now: changed on another device meanwhile.
@@ -53,8 +53,12 @@ pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage, over: Override, known
             Sub::Stream(i) => Some(i),
         },
     );
-    let info = api.playback_info(&item.id, &crate::decode::device_profile(), audio, subtitle);
-    let plan = plan(api, &item.id, info, &details.media_streams, choice);
+    let info = api.playback_info(&item.id, &crate::decode::device_profile(), at_ms, audio, subtitle);
+    let mut plan = plan(api, &item.id, info, &details.media_streams, choice);
+    // A conversion starts where asked, at its own 0.
+    if plan.method == Method::Transcode {
+        plan.offset_ms = at_ms;
+    }
     Ok(Fetched { details, plan, poster })
 }
 
@@ -77,6 +81,9 @@ pub struct Plan {
     /// The subtitles in files of their own: those next to the video, or
     /// the ones the server delivers apart from its conversion.
     pub subtitles: Vec<Subtitle>,
+    /// Where in the title the player's 0 is: a conversion can't be sought
+    /// into, the server starts it where playback starts.
+    pub offset_ms: u64,
 }
 
 impl Plan {
@@ -91,6 +98,7 @@ impl Plan {
             subtitle_stream: None,
             subtitle_external: None,
             subtitles: vec![],
+            offset_ms: 0,
         }
     }
 
@@ -174,7 +182,7 @@ pub fn plan(api: &Api, id: &str, info: Result<PlaybackInfo, matte_http::Error>, 
         Sub::Stream(i) => subtitle_external = delivered.iter().position(|(s, _)| s.index == i).map(|p| p as i64),
         Sub::Auto => {}
     }
-    Plan { url, method: Method::Transcode, session, audio_stream: None, subtitle_stream, subtitle_external, subtitles }
+    Plan { url, method: Method::Transcode, session, audio_stream: None, subtitle_stream, subtitle_external, subtitles, offset_ms: 0 }
 }
 
 /// The poster, kept in the app's cache: the system may take it away, and it
@@ -298,17 +306,17 @@ mod tests {
     #[test]
     fn a_file_the_box_cannot_play_is_the_servers_conversion_without_its_token() {
         let json = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
-            "TranscodingUrl":"/videos/00ff/master.m3u8?MediaSourceId=00ff&api_key=secret&PlaySessionId=ps2"}]}"#;
+            "TranscodingUrl":"/videos/00ff/stream.mkv?MediaSourceId=00ff&api_key=secret&PlaySessionId=ps2"}]}"#;
         let p = plan(&api(), "00ff", info(json), &[], AUTO);
         assert_eq!((p.method, p.session.as_str()), (Method::Transcode, "ps2"));
-        assert_eq!(p.url, "http://nas:8096/videos/00ff/master.m3u8?MediaSourceId=00ff&PlaySessionId=ps2");
+        assert_eq!(p.url, "http://nas:8096/videos/00ff/stream.mkv?MediaSourceId=00ff&PlaySessionId=ps2");
     }
 
     #[test]
     fn what_cannot_be_used_plays_as_it_is() {
-        let other = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff","TranscodingUrl":"http://evil.example/master.m3u8"}]}"#;
+        let other = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff","TranscodingUrl":"http://evil.example/stream.mkv"}]}"#;
         let nothing = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff"}]}"#;
-        let no_session = r#"{"MediaSources":[{"Id":"00ff","TranscodingUrl":"/videos/00ff/master.m3u8"}]}"#;
+        let no_session = r#"{"MediaSources":[{"Id":"00ff","TranscodingUrl":"/videos/00ff/stream.mkv"}]}"#;
         for json in [other, nothing, no_session, r#"{}"#] {
             let p = plan(&api(), "00ff", info(json), &[], AUTO);
             assert_eq!(p.method, Method::DirectPlay, "{json}");
@@ -397,7 +405,7 @@ mod tests {
     #[test]
     fn a_converted_file_takes_its_tracks_from_the_servers_answer() {
         let json = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
-            "TranscodingUrl":"/videos/00ff/master.m3u8?AudioStreamIndex=2&PlaySessionId=ps2",
+            "TranscodingUrl":"/videos/00ff/stream.mkv?AudioStreamIndex=2&PlaySessionId=ps2",
             "MediaStreams":[
               {"Type":"Subtitle","Index":3,"Language":"eng","DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt?api_key=secret"},
               {"Type":"Subtitle","Index":4,"Language":"fre","DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/4/0/Stream.vtt"},

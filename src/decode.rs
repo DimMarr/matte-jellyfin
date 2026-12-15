@@ -46,7 +46,8 @@ const MAX_BITRATE: u64 = 200_000_000;
 
 /// What the box is, for Jellyfin's `PlaybackInfo` (a "device profile"):
 /// built from the tables above, so that the server and the page agree on
-/// what plays as it is. When it doesn't, the server converts to HLS, and
+/// what plays as it is. When it doesn't, the server converts to one
+/// Matroska stream, and
 /// copies the video when the box takes it: only the sound is converted when
 /// only the sound is the problem.
 pub fn device_profile() -> serde_json::Value {
@@ -68,14 +69,15 @@ pub fn device_profile() -> serde_json::Value {
         "TranscodingProfiles": [
             {
                 "Type": "Video",
-                "Container": "ts",
-                "Protocol": "hls",
+                // One Matroska stream over HTTP, read as a file is: the
+                // player doesn't open HLS playlists (Matte's decision 0052,
+                // "Not yet").
+                "Container": "mkv",
+                "Protocol": "http",
                 "Context": "Streaming",
                 "VideoCodec": "h264,hevc",
                 "AudioCodec": "aac,ac3,eac3",
                 "MaxAudioChannels": "6",
-                "MinSegments": 1,
-                "BreakOnNonKeyFrames": true,
             },
         ],
         "CodecProfiles": [
@@ -176,10 +178,11 @@ mod tests {
         let has = |key: &str, name: &str| direct[key].as_str().unwrap().split(',').any(|c| c == name);
         assert!(has("Container", "mkv") && has("Container", "matroska") && has("VideoCodec", "hevc") && has("AudioCodec", "eac3"));
         assert!(!has("AudioCodec", "truehd") && !has("VideoCodec", "prores"), "what the box can't decode isn't offered");
-        // HLS, with the video copied when it can be: h264 and hevc are taken.
-        let hls = &p["TranscodingProfiles"][0];
-        assert_eq!((&hls["Container"], &hls["Protocol"], &hls["Type"]), (&"ts".into(), &"hls".into(), &"Video".into()));
-        assert_eq!((&hls["VideoCodec"], &hls["AudioCodec"]), (&"h264,hevc".into(), &"aac,ac3,eac3".into()));
+        // One Matroska stream, with the video copied when it can be: h264
+        // and hevc are taken.
+        let t = &p["TranscodingProfiles"][0];
+        assert_eq!((&t["Container"], &t["Protocol"], &t["Type"]), (&"mkv".into(), &"http".into(), &"Video".into()));
+        assert_eq!((&t["VideoCodec"], &t["AudioCodec"]), (&"h264,hevc".into(), &"aac,ac3,eac3".into()));
         // DTS-HD is refused: its core alone plays.
         let dts = &p["CodecProfiles"][0];
         assert_eq!((&dts["Type"], &dts["Codec"]), (&"VideoAudio".into(), &"dts".into()));

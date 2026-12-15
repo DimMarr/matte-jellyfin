@@ -370,6 +370,8 @@ struct Playing {
     resume_ms: Option<u64>,
     /// The last position the player told.
     last_ms: u64,
+    /// Where in the title the player's 0 is (a conversion starts there).
+    offset_ms: u64,
 }
 
 struct Told {
@@ -3509,7 +3511,7 @@ impl Jellyfin {
         let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, &cache, over, prefs),
+            move |api| playing::fetch(&api, &it, at_ms, &cache, over, prefs),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -3535,7 +3537,7 @@ impl Jellyfin {
             url: url.clone(),
             title,
             subtitle: Some(subtitle),
-            start_ms: Some(at_ms as i64),
+            start_ms: Some(at_ms.saturating_sub(plan.offset_ms) as i64),
             headers: Some(headers),
             about,
             chapters: (!chapters.is_empty()).then_some(chapters),
@@ -3548,7 +3550,18 @@ impl Jellyfin {
             subtitle_external: plan.subtitle_external,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
-        self.playing = Some(Playing { api, item, streams, url, session: plan.session, method: plan.method, started: false, resume_ms, last_ms: at_ms });
+        self.playing = Some(Playing {
+            api,
+            item,
+            streams,
+            url,
+            session: plan.session,
+            method: plan.method,
+            offset_ms: plan.offset_ms,
+            started: false,
+            resume_ms,
+            last_ms: at_ms,
+        });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -3578,7 +3591,7 @@ impl Jellyfin {
     fn progress(&mut self, p: player::Event) {
         let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
         let what = if playing.started { Report::Progress } else { Report::Started };
-        let position_ms = p.position_ms.max(0) as u64;
+        let position_ms = p.position_ms.max(0) as u64 + playing.offset_ms;
         playing.started = true;
         playing.last_ms = position_ms;
         self.tell(what, position_ms, p.paused.unwrap_or(false));
@@ -3603,7 +3616,10 @@ impl Jellyfin {
                         self.app.flash(why, Tone::Warning);
                     }
                 }
-                None => self.tell(Report::Stopped, r.position_ms.max(0) as u64, true),
+                None => {
+                    let offset = self.playing.as_ref().map_or(0, |p| p.offset_ms);
+                    self.tell(Report::Stopped, r.position_ms.max(0) as u64 + offset, true)
+                }
             }
             // A conversion the player never opened isn't stopped by the
             // report of a stop, which isn't sent.
