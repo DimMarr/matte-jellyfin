@@ -228,6 +228,12 @@ fn script_step(step: &str) -> bool {
 }
 
 /// Log a call's failure; the app goes on.
+/// The system answered `InvalidParameter`: it doesn't know a field of the
+/// request (they are all optional, so it is only that).
+fn refused_as_unknown(r: &Result<(), matte_sdk::Error>) -> bool {
+    r.as_ref().err().is_some_and(|e| format!("{e:?}").contains("InvalidParameter"))
+}
+
 fn logged(what: &str, r: Result<(), matte_sdk::Error>) {
     if let Err(e) = r {
         log::warn!("jellyfin: {what}: {e:?}");
@@ -309,9 +315,28 @@ impl App {
 
     /// Play with the system player. It takes the screen; its news comes as
     /// [`Event::Playback`]. The token goes in `headers`, never in the URL.
-    pub fn play(&self, request: player::Play) {
+    ///
+    /// A system older than the request's newer fields answers
+    /// `InvalidParameter` to the call itself, which is synchronous: it is
+    /// called again without them, the starting tracks (decision 0062) first
+    /// and then the subtitle files (decision 0052), and the viewer picks
+    /// what the player offers.
+    pub fn play(&self, mut request: player::Play) {
         match self.inner.sdk {
-            Some(s) => logged("play", s.play(&request)),
+            Some(s) => {
+                let mut r = s.play(&request);
+                if refused_as_unknown(&r) && (request.audio_stream.is_some() || request.subtitle_stream.is_some() || request.subtitle_external.is_some()) {
+                    log::info!("jellyfin: the system doesn't know the starting tracks, playing without");
+                    (request.audio_stream, request.subtitle_stream, request.subtitle_external) = (None, None, None);
+                    r = s.play(&request);
+                }
+                if refused_as_unknown(&r) && request.subtitles.is_some() {
+                    log::info!("jellyfin: the system doesn't know subtitle files, playing without");
+                    request.subtitles = None;
+                    r = s.play(&request);
+                }
+                logged("play", r)
+            }
             None => log_request("play", &request),
         }
     }

@@ -11,9 +11,11 @@
 
 mod api;
 mod avatars;
+mod decode;
 mod demo;
 mod discovery;
 mod featured;
+mod filter;
 mod nav;
 mod next_up;
 mod pick;
@@ -24,20 +26,24 @@ mod pictures;
 #[rustfmt::skip]
 mod platform;
 mod playing;
+mod results;
 mod session;
 mod sort;
 mod system;
+mod title;
+mod tracks;
+mod unsent;
 mod views_cache;
 
 slint::include_modules!();
 
-use api::{Account, Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
+use api::{Account, Api, Details, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
 use discovery::Found;
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SEARCH};
 use pictures::{Decoded, Failures, Pic, Wanted, Workers};
 use session::{Launch, Session};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -145,11 +151,23 @@ enum ShelfKind {
     /// What was left in the middle, films and episodes, then the next
     /// episode of each show being watched: OK plays it.
     NextUp,
+    /// The films and shows marked as favorites, by name: OK plays a film,
+    /// opens a show.
+    Favorites,
 }
+
+/// A heart, on the 24 by 24 grid of the theme's icons.
+const HEART: &str = "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
 
 /// Home's featured titles, and Next up's cards.
 const FEATURED: usize = 8;
 const NEXT_UP: usize = 12;
+/// How many favorites Home's row shows.
+const FAVORITES: usize = 24;
+/// From one of Home's rows to the next, and how far the rows slide up
+/// (the featured title leaving) once the focus is past the first.
+const HOME_ROW_PITCH: f32 = 350.0;
+const HOME_LIFT: f32 = 440.0;
 /// How long a featured title stays before the next, as on the system's
 /// Home (unless Watch has the focus).
 const FEATURED_EVERY: Duration = Duration::from_secs(10);
@@ -159,6 +177,15 @@ const CARD: (u32, u32) = (352, 198);
 const CARD_PITCH: f32 = 392.0;
 const CARD_ACROSS: usize = 4;
 const HERO_LOGO: (u32, u32) = (540, 200);
+/// Search's rows (ui/browse.slint's geometry): the first starts under the
+/// field; a row's name is this high, then its cards, their captions and a
+/// gap; once scrolled, the focused row's name is at `SEARCH_FOCUS_Y`.
+const SEARCH_TOP: f32 = 250.0;
+const SEARCH_HEAD: f32 = 56.0;
+const SEARCH_CAPTION: f32 = 76.0;
+const SEARCH_GAP: f32 = 30.0;
+const SEARCH_FOCUS_Y: f32 = 120.0;
+const POSTER_PITCH: f32 = 272.0;
 /// A library's posters start under the tabs and the sort button; once
 /// scrolled, the focused row stands this far from the top, the row above
 /// it peeking.
@@ -177,6 +204,9 @@ struct Library {
     /// Where the next page starts; None before the first.
     next: Option<usize>,
     total: usize,
+    /// How many titles match the filter, as the server counted them (None
+    /// before it answered).
+    found: Option<usize>,
     loading: bool,
     error: Option<String>,
     /// A letter of the rail starts there: loading up to it.
@@ -195,6 +225,12 @@ struct Page {
     next: Next,
     /// How far its shelf is scrolled, kept while a page is over it.
     shelf_scroll: f32,
+    /// Genres, people and streams, once the server said (a film, an
+    /// episode or a show).
+    details: Option<Details>,
+    /// Not the title's own page but its cast and crew, opened from a
+    /// show's: `children` are the people.
+    cast: bool,
 }
 
 /// What a show's first button plays, as far as the server said.
@@ -229,12 +265,45 @@ enum Act {
     Play(Item, u64),
     /// Mark it watched (true) or unwatched.
     Mark(bool),
+    /// Add it to the favorites (true) or take it off.
+    Favorite(bool),
     Retry,
-    /// Open the season or episode.
+    /// Open the season, episode, film or person.
     Child(usize),
+    /// A show's cast and crew, on a page of their own.
+    Cast,
+    /// The audio track and subtitles this title starts with.
+    Tracks,
 }
 
 impl Page {
+    /// A film's or an episode's shelf is its cast.
+    fn set_details(&mut self, d: Details) {
+        if self.playable() {
+            self.children = title::cast(&d.people);
+        }
+        self.details = Some(d);
+    }
+
+    /// A page of people (a film's, or a show's cast): its shelf is photos.
+    fn of_people(&self) -> bool {
+        !self.children.is_empty() && self.children.iter().all(|c| c.kind == Kind::Person)
+    }
+
+    /// Why the file may not play on this box as it is, for under Play,
+    /// with `audio` (the stream's index) as the sound.
+    fn cannot_play(&self, audio: Option<i64>) -> Option<String> {
+        let d = self.details.as_ref().filter(|_| self.playable())?;
+        let mut streams = d.media_streams.clone();
+        if let Some(i) = audio {
+            // The sound played is the chosen one: it is the one looked at.
+            for s in streams.iter_mut().filter(|s| s.kind == "Audio") {
+                s.is_default = s.index == i;
+            }
+        }
+        decode::cannot_play(d.media_sources.first().map(|s| s.container.as_str()).unwrap_or_default(), &streams)
+    }
+
     fn playable(&self) -> bool {
         matches!(self.item.kind, Kind::Movie | Kind::Episode)
     }
@@ -292,12 +361,17 @@ struct Playing {
     url: String,
     /// Names this playback to the server.
     session: String,
+    /// As it is, or converted by the server (which is told, and asked to
+    /// stop converting when it is over).
+    method: api::Method,
     started: bool,
     /// Where it resumes, until the player is there: a position reported
     /// before that would lose the place.
     resume_ms: Option<u64>,
     /// The last position the player told.
     last_ms: u64,
+    /// Where in the title the player's 0 is (a conversion starts there).
+    offset_ms: u64,
 }
 
 struct Told {
@@ -305,6 +379,7 @@ struct Told {
     what: Report,
     id: String,
     session: String,
+    method: api::Method,
     position_ms: u64,
     paused: bool,
 }
@@ -347,10 +422,20 @@ enum Over {
     /// Something that can't be undone, asked first.
     Ask(Question),
     Code(Code),
-    /// How the library in front is sorted.
+    /// How the library in front is sorted and filtered.
     Sort,
+    /// Its genre filter: Any, or one of the library's genres.
+    Genre,
+    /// Its decade filter.
+    Decade,
     /// The next episode, about to start.
     Next(Box<UpNext>),
+    /// The page's title: its audio track and subtitles, for this time.
+    Tracks,
+    /// Its audio tracks.
+    Audio,
+    /// Its subtitles.
+    Subtitles,
 }
 
 /// The episode after the one that just ended, starting by itself unless
@@ -442,6 +527,34 @@ enum Open {
     PlayNext,
     /// Sort the library in front this way (the same: the other way round).
     Sort(sort::By),
+    /// Flip a yes-or-no filter of the library in front.
+    Toggle(Toggle),
+    /// Choose its genre, from the library's.
+    Genres,
+    /// Filter by this genre (an index in the list shown), or any.
+    Genre(Option<usize>),
+    Decades,
+    Decade(Option<u16>),
+    /// Show every title again.
+    ClearFilters,
+    /// Choose the audio track of the title in front.
+    Audios,
+    /// Choose its subtitles.
+    SubtitleList,
+    /// Start with this audio stream (its index).
+    Audio(i64),
+    /// Start with this subtitle stream (its index), or with none.
+    Subtitle(Option<i64>),
+    /// Back to the user's Jellyfin settings.
+    SettingsTracks,
+}
+
+/// A yes-or-no filter.
+#[derive(Clone, Copy)]
+enum Toggle {
+    Unwatched,
+    Favorites,
+    Uhd,
 }
 
 struct Jellyfin {
@@ -467,6 +580,12 @@ struct Jellyfin {
     /// Whether each user (by id) may change their picture, as the server
     /// said when they came in use.
     may_change_picture: HashMap<String, bool>,
+    /// The signed-in user's audio and subtitle settings, as the server said
+    /// when they came in use and when a title was played.
+    prefs: tracks::Prefs,
+    /// What the viewer chose for a title (by id) over those, kept while the
+    /// app runs.
+    tracks: HashMap<String, tracks::Override>,
     /// The Account panel in front offers "Change picture": as known when
     /// it opened, so no row appears above the focused one.
     panel_picture: bool,
@@ -501,6 +620,10 @@ struct Jellyfin {
     sortings: u64,
     /// How each library is sorted, by its id.
     sorts: HashMap<String, sort::Sort>,
+    /// How each library is filtered, by its id.
+    filters: HashMap<String, filter::Filter>,
+    /// The genres of a library (its id), as the server listed them last.
+    genres: Option<(String, Vec<filter::Genre>)>,
     /// Counts the searches: answers to an older one are dropped.
     searches: u64,
     pages: Vec<Page>,
@@ -538,10 +661,12 @@ struct Jellyfin {
     playing: Option<Playing>,
     /// Marks are being sent: another waits.
     marking: bool,
+    /// A favorite is being saved: another waits.
+    favoriting: bool,
     /// A title was chosen and its details are on their way: a second OK
     /// doesn't start it twice.
     starting: bool,
-    tell: Option<(Sender<Told>, JoinHandle<()>)>,
+    tell: Option<(Sender<Job>, JoinHandle<()>)>,
     /// Counts the next episode down.
     ticker: slint::Timer,
     /// Home's backdrop: the title whose backdrop is wanted, the wait
@@ -673,6 +798,8 @@ fn main() {
         users_known: false,
         want_user: None,
         may_change_picture: HashMap::new(),
+        prefs: tracks::Prefs::default(),
+        tracks: HashMap::new(),
         panel_picture: false,
         bank: Vec::new(),
         found: Vec::new(),
@@ -685,6 +812,8 @@ fn main() {
         sortings: 0,
         home: Home::default(),
         sorts: sort::load(app.data_dir(), app.local_storage()),
+        filters: filter::load(app.local_storage()),
+        genres: None,
         told_no_library: false,
         libraries: no_libraries(),
         query: String::new(),
@@ -709,6 +838,7 @@ fn main() {
         playing: None,
         starting: false,
         marking: false,
+        favoriting: false,
         tell: None,
         ticker: slint::Timer::default(),
         backdrop_wanted: None,
@@ -825,8 +955,41 @@ fn full_name(i: &Item) -> String {
     }
 }
 
-/// "2019 · 1 h 32 min · PG".
-fn details(i: &Item) -> String {
+/// An episode's line under its title: "12 Mar 2024 · 42 min · Watched".
+fn episode_info(e: &Item) -> String {
+    let mut d: Vec<String> = e.air_date().into_iter().collect();
+    d.extend(e.runtime_ms().map(minutes));
+    if e.resume_ms() > 0 {
+        d.extend(e.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(e.resume_ms())))));
+    } else if e.played() {
+        d.push("Watched".into());
+    }
+    d.join(" · ")
+}
+
+/// An episode's label on a season's shelf: "E5 · Name", else its name.
+fn episode_label(e: &Item) -> String {
+    match e.index_number {
+        Some(n) => format!("E{n} · {}", e.name),
+        None => e.name.clone(),
+    }
+}
+
+/// An episode's caption on a season's shelf: runtime (or what is left)
+/// and air date.
+fn episode_caption(e: &Item) -> String {
+    let mut d = Vec::new();
+    match (e.played(), e.resume_ms()) {
+        (_, at) if at > 0 => d.extend(e.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at))))),
+        (true, _) => d.push("Watched".to_string()),
+        _ => d.extend(e.runtime_ms().map(minutes)),
+    }
+    d.extend(e.air_date());
+    d.join(" · ")
+}
+
+/// "2019 · 1 h 32 min · PG · ★ 7.8 · 87%".
+fn details(i: &Item, more: Option<&Details>) -> String {
     let mut d = Vec::new();
     if i.kind == Kind::Episode && !i.series_name.is_empty() {
         d.push(i.series_name.clone());
@@ -836,6 +999,9 @@ fn details(i: &Item) -> String {
         d.extend(i.runtime_ms().map(minutes));
     }
     d.extend(i.official_rating.clone().filter(|r| !r.is_empty()));
+    if let Some(more) = more {
+        d.extend(title::ratings(more));
+    }
     if let Some(n) = i.unplayed().filter(|n| *n > 0) {
         let what = if i.kind == Kind::BoxSet { "title" } else { "episode" };
         d.push(format!("{} to watch", plural(n, what)));
@@ -851,23 +1017,66 @@ fn on_screen(length: u32, scale: f32) -> u32 {
     ((length as f32 * scale).round() as u32).max(1)
 }
 
+/// What the teller's thread is given.
+enum Job {
+    Tell(Told),
+    /// Tell the places kept from earlier, if the server hears now.
+    Flush(Api),
+    /// The conversion of a playback that never opened: stop it.
+    StopEncoding(Api, String),
+}
+
 /// What is watched, told to the server in order on a thread of its own.
-fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
-    let (tx, rx) = std::sync::mpsc::channel::<Told>();
+/// A stop that can't be told is kept (`unsent`) and told later.
+fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle<()>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("jellyfin".into()).spawn(move || {
-        for t in rx {
-            let tell = || t.api.report(t.what, &t.id, &t.session, t.position_ms, t.paused);
+        for job in rx {
+            let t = match job {
+                Job::Tell(t) => t,
+                Job::Flush(api) => {
+                    flush(&store, &api);
+                    continue;
+                }
+                Job::StopEncoding(api, session) => {
+                    stop_encoding(&api, &session);
+                    continue;
+                }
+            };
+            let tell = || t.api.report(t.what, &t.id, &t.session, t.method, t.position_ms, t.paused);
             let mut r = tell();
+            let (server, user) = (t.api.url.clone(), t.api.user_id().to_string());
             if r.is_err() && t.what == Report::Stopped {
-                // The one that keeps the place: try again.
+                // The one that keeps the place: kept at once (the app may be
+                // closing), then tried again.
+                let at = unsent::now();
+                let u = unsent::Unsent {
+                    server: server.clone(),
+                    user: user.clone(),
+                    id: t.id.clone(),
+                    session: t.session.clone(),
+                    method: t.method,
+                    position_ms: t.position_ms,
+                    at,
+                };
+                unsent::keep(&store, u);
                 std::thread::sleep(Duration::from_secs(2));
                 r = tell();
+                if r.is_ok() {
+                    unsent::remove(&store, &server, &user, &t.id);
+                }
             }
             match r {
-                Ok(()) => log::info!("jellyfin: told {:?} at {} ms", t.what, t.position_ms),
+                Ok(()) => {
+                    log::info!("jellyfin: told {:?} at {} ms", t.what, t.position_ms);
+                    flush(&store, &t.api);
+                }
                 Err(e) => log::warn!("jellyfin: can't tell the server {:?}: {e}", t.what),
             }
             if t.what == Report::Stopped {
+                if t.method == api::Method::Transcode {
+                    stop_encoding(&t.api, &t.session);
+                }
                 // Its place, as the server has it now.
                 if let Ok(item) = t.api.item(&t.id) {
                     later(move |j| {
@@ -887,6 +1096,42 @@ fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
             None
         }
     }
+}
+
+/// Tell the server to stop converting what `session` played. Best effort:
+/// it stops by itself, later, when nothing asks for more.
+fn stop_encoding(api: &Api, session: &str) {
+    if let Err(e) = api.stop_encoding(session) {
+        log::info!("jellyfin: can't stop the server's conversion: {e}");
+    }
+}
+
+/// Tell `api`'s server the places it missed, unless the title was played
+/// again since (on another device): the server's is newer then.
+fn flush(store: &matte_storage::LocalStorage, api: &Api) {
+    let kept = unsent::take(store, &api.url, api.user_id(), unsent::now());
+    let mut back = vec![];
+    for (i, u) in kept.iter().enumerate() {
+        match api.item(&u.id) {
+            Ok(item) if item.last_played_s().is_some_and(|s| s > u.at) => log::info!("jellyfin: {} was played since, its old place dropped", u.id),
+            // Gone from the server.
+            Err(Error::Status(404)) => {}
+            Err(e) => {
+                log::info!("jellyfin: places not told yet: {e}");
+                back.extend(kept[i..].iter().cloned());
+                break;
+            }
+            Ok(_) => match api.report(Report::Stopped, &u.id, &u.session, u.method, u.position_ms, true) {
+                Ok(()) => log::info!("jellyfin: told a missed stop at {} ms", u.position_ms),
+                Err(e) => {
+                    log::info!("jellyfin: places not told yet: {e}");
+                    back.extend(kept[i..].iter().cloned());
+                    break;
+                }
+            },
+        }
+    }
+    unsent::put_back(store, back);
 }
 
 impl Jellyfin {
@@ -952,6 +1197,9 @@ impl Jellyfin {
         self.trying = None;
         self.codes = false;
         self.over.clear();
+        // Another user's settings and choices aren't this one's.
+        self.prefs = tracks::Prefs::default();
+        self.tracks.clear();
         self.attempt += 1;
         self.views.clear();
         self.home = Home::default();
@@ -1188,6 +1436,10 @@ impl Jellyfin {
                     }
                     j.set_views(v);
                     j.identify();
+                    // The server answers: the places it missed, if any.
+                    if let Some(api) = j.api() {
+                        j.teller_job(Job::Flush(api));
+                    }
                 }
             },
         );
@@ -1275,10 +1527,10 @@ impl Jellyfin {
     /// OK on letter `i` of the rail: its first title, once loaded that far.
     fn jump(&mut self, i: usize) {
         let Some(view) = self.library_view().cloned() else { return };
-        let (descending, sortings) = (self.sort().descending, self.sortings);
+        let (descending, sortings, filter) = (self.sort().descending, self.sortings, self.filter());
         let id = view.id.clone();
         self.ask(
-            move |api| api.letter_index(&view, i, descending),
+            move |api| api.letter_index(&view, i, descending, &filter),
             move |j, r| match r {
                 Ok(at) => {
                     let Some(s) = j.views.iter().position(|v| v.id == id) else { return };
@@ -1319,9 +1571,42 @@ impl Jellyfin {
         self.views.get(self.nav.section).is_some_and(|v| v.kind == ViewKind::Home)
     }
 
+    /// The genres of the library in front, asked again (those known stay
+    /// listed meanwhile).
+    fn load_genres(&mut self) {
+        let Some(view) = self.library_view().cloned() else { return };
+        if system::headless() {
+            self.genres = Some((view.id, demo::genres()));
+            return;
+        }
+        self.ask(
+            {
+                let view = view.clone();
+                move |api| api.genres(&view)
+            },
+            move |j, r| match r {
+                Ok(list) => {
+                    j.genres = Some((view.id, list));
+                    // Focus on the genre in use.
+                    if matches!(j.over.last(), Some(Over::Genre)) {
+                        let at = j.filter().genre.and_then(|g| j.genres.as_ref().and_then(|(_, l)| l.iter().position(|x| x.id == g.id)));
+                        j.nav.row = at.map_or(0, |i| i + 1);
+                    }
+                }
+                Err(e) => j.app.notify(explain(&e), Tone::Info),
+            },
+        );
+    }
+
     /// How the library in front is sorted.
     fn sort(&self) -> sort::Sort {
         self.library_view().and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
+    }
+
+    /// How the library in front is filtered.
+    fn filter(&self) -> filter::Filter {
+        let Some(v) = self.library_view() else { return Default::default() };
+        self.filters.get(&v.id).cloned().unwrap_or_default().only(v.kind)
     }
 
     /// Home's rows again; what it shows stays until they come.
@@ -1365,9 +1650,18 @@ impl Jellyfin {
                     }
                 }
                 up.truncate(NEXT_UP);
+                let favorites = match api.favorites(FAVORITES) {
+                    Ok(l) => l.items,
+                    Err(e) => {
+                        log::info!("jellyfin: Home, favorites: {}", explain(&e));
+                        failed = Some(e);
+                        Vec::new()
+                    }
+                };
                 let rows = vec![
                     Shelf { title: String::new(), kind: ShelfKind::Featured, items: featured },
                     Shelf { title: "Continue watching".into(), kind: ShelfKind::NextUp, items: up },
+                    Shelf { title: "Favorites".into(), kind: ShelfKind::Favorites, items: favorites },
                 ];
                 match failed {
                     Some(e) if rows.iter().all(|r| r.items.is_empty()) => Err(e),
@@ -1405,12 +1699,23 @@ impl Jellyfin {
 
     /// OK on a card of Home.
     fn home_open(&mut self, row: usize, col: usize) {
+        // Search's rows: a film, show, episode, person or collection opens
+        // its page.
+        if self.nav.on_search() {
+            let rows = self.found_rows();
+            let item = results::flat(&rows, row, col).and_then(|i| self.libraries.get(self.nav.section)?.items.get(i)).cloned();
+            if let Some(item) = item {
+                self.open(item, String::new());
+            }
+            return;
+        }
         let Some(s) = self.home.rows.get(row) else { return };
         let Some(item) = s.items.get(col).cloned() else { return };
         // Watch as on the system's Home: a film plays, a show opens.
         match s.kind {
             ShelfKind::Featured if item.kind != Kind::Movie => self.open(item, String::new()),
-            ShelfKind::Featured | ShelfKind::NextUp => {
+            ShelfKind::Favorites if item.kind != Kind::Movie => self.open(item, String::new()),
+            ShelfKind::Featured | ShelfKind::NextUp | ShelfKind::Favorites => {
                 let at = item.resume_ms();
                 self.play(item, at);
             }
@@ -1423,13 +1728,33 @@ impl Jellyfin {
         let Some(id) = self.library_view().map(|v| v.id.clone()) else { return };
         let s = self.sort().chosen(by);
         self.sorts.insert(id, s);
-        self.sortings += 1;
         sort::save(self.app.local_storage(), &self.sorts);
+        self.reload();
+    }
+
+    /// The library in front, filtered as `f` says, from its first poster.
+    fn filtered(&mut self, f: filter::Filter) {
+        let Some(id) = self.library_view().map(|v| v.id.clone()) else { return };
+        if self.filter() == f {
+            return;
+        }
+        self.filters.insert(id, f);
+        filter::save(self.app.local_storage(), &self.filters);
+        self.reload();
+    }
+
+    /// The library in front asked again from its first poster, as it is
+    /// now sorted and filtered.
+    fn reload(&mut self) {
+        self.sortings += 1;
         if let Some(l) = self.libraries.get_mut(self.nav.section) {
             *l = Library::default();
         }
         (self.nav.item, self.scroll) = (0, 0.0);
         self.load_section();
+        if system::headless() {
+            demo::serve(self);
+        }
     }
 
     /// The tabs: the libraries, then Search.
@@ -1539,11 +1864,11 @@ impl Jellyfin {
         // On the way to a letter: all the way in one go.
         let limit = l.want.map_or(PAGE, |w| (w + 4 * COLUMNS).saturating_sub(start).clamp(PAGE, JUMP_MAX));
         let id = view.as_ref().map(|v| v.id.clone());
-        let (sort, sortings) = (self.sort(), self.sortings);
+        let (sort, sortings, filter) = (self.sort(), self.sortings, self.filter());
         self.ask(
             move |api| match (query, view) {
-                (Some(q), _) => api.search(&q, start),
-                (None, Some(v)) => api.library(&v, start, limit, sort),
+                (Some(q), _) => api.search(&q),
+                (None, Some(v)) => api.library(&v, start, limit, sort, &filter),
                 (None, None) => Ok(Items::default()),
             },
             move |j, r| {
@@ -1573,6 +1898,7 @@ impl Jellyfin {
                             log::info!("jellyfin: search: {} found", items.len());
                         }
                         l.next = Some(start + received);
+                        l.found = Some(total);
                         // An empty page ends the list whatever the total says;
                         // shuffled, one page: the next would be shuffled anew.
                         l.total = if received == 0 {
@@ -2147,7 +2473,16 @@ impl Jellyfin {
         }
         self.scroll = 0.0;
         self.nav.item = 0;
+        (self.nav.home_row, self.nav.home_cols) = (0, Vec::new());
         self.load_section();
+    }
+
+    /// What Search found, in its rows (kinds with results only).
+    fn found_rows(&self) -> Vec<(results::Group, usize)> {
+        if !self.nav.on_search() {
+            return vec![];
+        }
+        self.libraries.get(self.nav.section).map(|l| results::rows(&l.items)).unwrap_or_default()
     }
 
     // ------------------------------------------------------------ rows ----
@@ -2158,9 +2493,65 @@ impl Jellyfin {
         match self.over.last() {
             Some(Over::Code(_)) => vec![row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Next(_)) => vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Tracks) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let audio = tracks::audio_tracks(&streams);
+                let (a, s) = tracks::summary(&streams, choice);
+                let mut rows = Vec::new();
+                if !audio.is_empty() {
+                    rows.push(Row { value: a, ..row("Audio", "The sound it starts with", "", Open::Audios) });
+                }
+                rows.push(Row { value: s, ..row("Subtitles", "Off, or one of the file's", "", Open::SubtitleList) });
+                if self.page_override().is_some_and(|o| !o.is_empty()) {
+                    rows.push(row("Use my Jellyfin settings", "Your languages, and when to show subtitles", "restart", Open::SettingsTracks));
+                }
+                rows
+            }
+            Some(Over::Audio) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let now = tracks::audio_in_use(&streams, choice).map(|s| s.index);
+                tracks::audio_tracks(&streams)
+                    .iter()
+                    .enumerate()
+                    .map(|(n, s)| {
+                        let (label, detail) = tracks::audio_label(s, n + 1);
+                        row(&label, &detail, if now == Some(s.index) { "check" } else { "" }, Open::Audio(s.index))
+                    })
+                    .collect()
+            }
+            Some(Over::Subtitles) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let mut rows = vec![row("Off", "", if choice.subtitle == tracks::Sub::Off { "check" } else { "" }, Open::Subtitle(None))];
+                rows.extend(tracks::subtitle_tracks(&streams).iter().enumerate().map(|(n, s)| {
+                    let (label, detail) = tracks::subtitle_label(s, n + 1);
+                    row(&label, &detail, if choice.subtitle == tracks::Sub::Stream(s.index) { "check" } else { "" }, Open::Subtitle(Some(s.index)))
+                }));
+                rows
+            }
+            Some(Over::Genre) => {
+                let now = self.filter().genre;
+                let mut rows = vec![row("Any genre", "", if now.is_none() { "check" } else { "" }, Open::Genre(None))];
+                match &self.genres {
+                    Some((id, list)) if self.library_view().is_some_and(|v| v.id == *id) => rows.extend(
+                        list.iter()
+                            .enumerate()
+                            .map(|(i, g)| row(&g.name, "", if now.as_ref().is_some_and(|n| n.id == g.id) { "check" } else { "" }, Open::Genre(Some(i)))),
+                    ),
+                    _ => rows.push(row("Loading genres…", "", "", Open::Nothing)),
+                }
+                rows
+            }
+            Some(Over::Decade) => {
+                let now = self.filter().decade;
+                let mut rows = vec![row("Any decade", "", if now.is_none() { "check" } else { "" }, Open::Decade(None))];
+                rows.extend(
+                    filter::DECADES.iter().map(|&d| row(&filter::decade_label(d), "", if now == Some(d) { "check" } else { "" }, Open::Decade(Some(d)))),
+                );
+                rows
+            }
             Some(Over::Sort) => {
                 let now = self.sort();
-                sort::By::ALL
+                let mut rows: Vec<Row> = sort::By::ALL
                     .iter()
                     .map(|&by| {
                         let mut r = row(by.label(), "", if by == now.by { "check" } else { "" }, Open::Sort(by));
@@ -2175,7 +2566,25 @@ impl Jellyfin {
                         }
                         r
                     })
-                    .collect()
+                    .collect();
+                let f = self.filter();
+                let kind = self.library_view().map(|v| v.kind);
+                let switch = |label: &str, on: bool, t| Row { switch: Some(on), ..row(label, "", "", Open::Toggle(t)) };
+                rows.push(switch("Unwatched", f.unwatched, Toggle::Unwatched));
+                rows.push(switch("Favorites", f.favorites, Toggle::Favorites));
+                if matches!(kind, Some(ViewKind::Films | ViewKind::Mixed)) {
+                    rows.push(switch("4K", f.uhd, Toggle::Uhd));
+                }
+                if kind != Some(ViewKind::Collections) {
+                    let genre = f.genre.as_ref().map_or("Any", |g| g.name.as_str());
+                    rows.push(Row { value: genre.into(), ..row("Genre", "", "", Open::Genres) });
+                    let decade = f.decade.map_or("Any".into(), filter::decade_label);
+                    rows.push(Row { value: decade, ..row("Decade", "", "", Open::Decades) });
+                }
+                if !f.is_empty() {
+                    rows.push(row("Show every title", "Clear the filters", "restart", Open::ClearFilters));
+                }
+                rows
             }
             Some(Over::Ask(q)) => {
                 let (_, _, yes) = self.question(*q);
@@ -2250,11 +2659,14 @@ impl Jellyfin {
         let Some(p) = self.pages.last() else { return vec![] };
         let row = |l: &str, v: &str, d: &str, icon| Row { label: l.into(), value: v.into(), description: d.into(), icon, ..Default::default() };
         let mut rows = Vec::new();
+        if p.cast {
+            return p.children.iter().enumerate().map(|(i, c)| (row(&c.name, &c.role, "", "folder"), Act::Child(i))).collect();
+        }
         if p.playable() {
             let at = p.item.resume_ms();
             if at > 0 {
                 rows.push((row(&format!("Resume from {}", fmt_duration(at)), "", "", "play"), Act::Play(p.item.clone(), at)));
-                rows.push((row("Play from the beginning", "", "", "restart"), Act::Play(p.item.clone(), 0)));
+                rows.push((row("Start over", "", "From the beginning", "restart"), Act::Play(p.item.clone(), 0)));
             } else {
                 rows.push((row("Play", "", "", "play"), Act::Play(p.item.clone(), 0)));
             }
@@ -2294,6 +2706,16 @@ impl Jellyfin {
                 rows.push((row(label, "", &d, "play"), Act::Play(f.clone(), at)));
             }
         }
+        if p.playable() {
+            // Something to choose from: another sound, or a subtitle.
+            let d = p.details.as_ref().filter(|d| tracks::audio_tracks(&d.media_streams).len() > 1 || !tracks::subtitle_tracks(&d.media_streams).is_empty());
+            if let Some(d) = d {
+                let (audio, subtitles) = tracks::summary(&d.media_streams, self.tracks_of(p));
+                let subtitles = if subtitles == "Automatic" { String::new() } else { format!("Subtitles {}", subtitles.to_lowercase()) };
+                let value = [audio, subtitles].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ");
+                rows.push((row("Audio & subtitles", "", &value, "subtitles"), Act::Tracks));
+            }
+        }
         if matches!(p.item.kind, Kind::Movie | Kind::Episode) {
             rows.push(match p.item.played() {
                 true => (row("Mark as unwatched", "", "", "restart"), Act::Mark(false)),
@@ -2308,8 +2730,17 @@ impl Jellyfin {
             if seen {
                 rows.push((row("Mark as unwatched", "", "Every episode", "restart"), Act::Mark(false)));
             }
+            if p.item.kind == Kind::Series && p.details.as_ref().is_some_and(|d| !title::cast(&d.people).is_empty()) {
+                rows.push((row("Cast & crew", "", "", ""), Act::Cast));
+            }
         }
-        if p.playable() {
+        if matches!(p.item.kind, Kind::Movie | Kind::Series | Kind::Episode | Kind::BoxSet) {
+            rows.push(match p.item.favorite() {
+                true => (row("Favorite", "", "In your favorites: OK to remove it", "heart-solid"), Act::Favorite(false)),
+                false => (row("Favorite", "", "Add it to your favorites", "heart"), Act::Favorite(true)),
+            });
+        }
+        if p.playable() && p.children.is_empty() {
             return rows;
         }
         if p.error.is_some() && p.children.is_empty() {
@@ -2318,6 +2749,7 @@ impl Jellyfin {
         }
         rows.extend(p.children.iter().enumerate().map(|(i, c)| {
             let value = match (c.kind, c.played(), c.resume_ms()) {
+                (Kind::Person, ..) => c.role.clone(),
                 (Kind::Season, true, _) | (_, true, 0) => "Watched".to_string(),
                 (Kind::Season, ..) => c.unplayed().map(|n| format!("{n} to watch")).unwrap_or_default(),
                 (_, _, at) if at > 0 => format!("At {}", fmt_duration(at)),
@@ -2342,6 +2774,10 @@ impl Jellyfin {
             let home: Vec<usize> = self.home.rows.iter().map(|r| r.items.len()).collect();
             let home_loop = self.home.rows.first().is_some_and(|r| r.kind == ShelfKind::Featured);
             return Counts { place, items: home.len(), home, home_loop, ..Default::default() };
+        }
+        let found = if place == Place::Library { self.found_rows() } else { vec![] };
+        if !found.is_empty() {
+            return Counts { place, items, home: found.iter().map(|(_, n)| *n).collect(), ..Default::default() };
         }
         if place == Place::Pick {
             let items = self.cards().len();
@@ -2460,6 +2896,78 @@ impl Jellyfin {
                 self.nav.pop();
                 self.sorted(by);
             }
+            // The list stays open: several filters in a row.
+            Open::Toggle(t) => {
+                let mut f = self.filter();
+                match t {
+                    Toggle::Unwatched => f.unwatched = !f.unwatched,
+                    Toggle::Favorites => f.favorites = !f.favorites,
+                    Toggle::Uhd => f.uhd = !f.uhd,
+                }
+                self.filtered(f);
+            }
+            Open::Audios => {
+                self.open_over(Over::Audio);
+                let at = self.page_tracks().and_then(|(streams, c)| {
+                    let now = tracks::audio_in_use(&streams, c)?.index;
+                    tracks::audio_tracks(&streams).iter().position(|s| s.index == now)
+                });
+                self.nav.row = at.unwrap_or(0);
+            }
+            Open::SubtitleList => {
+                self.open_over(Over::Subtitles);
+                let at = self.page_tracks().and_then(|(streams, c)| match c.subtitle {
+                    tracks::Sub::Off => Some(0),
+                    tracks::Sub::Stream(i) => tracks::subtitle_tracks(&streams).iter().position(|s| s.index == i).map(|p| p + 1),
+                    tracks::Sub::Auto => None,
+                });
+                self.nav.row = at.unwrap_or(0);
+            }
+            // Back on the title's choices, which say it now.
+            Open::Audio(i) => {
+                self.close_over();
+                self.nav.pop();
+                self.choose_tracks(|o| o.audio = Some(i));
+            }
+            Open::Subtitle(i) => {
+                self.close_over();
+                self.nav.pop();
+                self.choose_tracks(|o| o.subtitle = Some(i));
+            }
+            Open::SettingsTracks => {
+                self.choose_tracks(|o| *o = tracks::Override::default());
+                self.nav.row = self.nav.row.min(self.setup_rows().len().saturating_sub(1));
+            }
+            Open::ClearFilters => {
+                self.filtered(Default::default());
+                // The row is gone: the focus stays in the list.
+                self.nav.row = self.nav.row.min(self.setup_rows().len().saturating_sub(1));
+            }
+            Open::Genres => {
+                self.open_over(Over::Genre);
+                self.load_genres();
+            }
+            Open::Decades => {
+                self.open_over(Over::Decade);
+                self.nav.row = self.filter().decade.and_then(|d| filter::DECADES.iter().position(|x| *x == d)).map_or(0, |i| i + 1);
+            }
+            Open::Genre(i) => {
+                let genre = match i {
+                    Some(i) => match &self.genres {
+                        Some((_, list)) => list.get(i).cloned(),
+                        None => return,
+                    },
+                    None => None,
+                };
+                self.close_over();
+                self.nav.pop();
+                self.filtered(filter::Filter { genre, ..self.filter() });
+            }
+            Open::Decade(decade) => {
+                self.close_over();
+                self.nav.pop();
+                self.filtered(filter::Filter { decade, ..self.filter() });
+            }
         }
     }
 
@@ -2566,6 +3074,7 @@ impl Jellyfin {
         if let Some(id) = self.session.user().map(|u| u.id.clone()) {
             self.may_change_picture.insert(id, a.may_change_picture);
         }
+        self.prefs = a.tracks;
         self.picture_changed(a.image_tag);
     }
 
@@ -2681,9 +3190,12 @@ impl Jellyfin {
 
     /// The page of `item`, its seasons or episodes loading.
     fn open(&mut self, item: Item, series: String) {
-        let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet);
+        let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person);
         let show = item.kind == Kind::Series;
-        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading, shelf_scroll: 0.0 });
+        let id = item.id.clone();
+        let described = matches!(item.kind, Kind::Movie | Kind::Episode | Kind::Series);
+        let page = Page { item, series, children: vec![], loading, error: None, next: Next::Loading, shelf_scroll: 0.0, details: None, cast: false };
+        self.pages.push(page);
         self.nav.push();
         self.scroll = 0.0;
         if loading {
@@ -2692,6 +3204,47 @@ impl Jellyfin {
         if show {
             self.load_targets();
         }
+        if described {
+            self.load_details(id);
+        }
+    }
+
+    /// What the page of `id` says beyond the lists' answers: genres, who
+    /// made it, its file's streams. Best effort: the page does without.
+    fn load_details(&mut self, id: String) {
+        let of = id.clone();
+        self.ask(
+            move |api| api.details(&id),
+            move |j, r| match r {
+                Ok(d) => {
+                    for p in j.pages.iter_mut().filter(|p| p.item.id == of && !p.cast) {
+                        p.set_details(d.clone());
+                    }
+                }
+                Err(e) => log::info!("jellyfin: no details for {of}: {}", explain(&e)),
+            },
+        );
+    }
+
+    /// The cast and crew of the show in front, on a page over it.
+    fn open_cast(&mut self) {
+        let Some(p) = self.pages.last() else { return };
+        let Some(d) = p.details.as_ref() else { return };
+        let children = title::cast(&d.people);
+        let page = Page {
+            item: p.item.clone(),
+            series: p.series.clone(),
+            children,
+            loading: false,
+            error: None,
+            next: Next::Nothing,
+            shelf_scroll: 0.0,
+            details: None,
+            cast: true,
+        };
+        self.pages.push(page);
+        self.nav.push();
+        self.scroll = 0.0;
     }
 
     /// The seasons or episodes of the page in front.
@@ -2704,7 +3257,9 @@ impl Jellyfin {
     /// The seasons or episodes of page `i`, again: what is shown stays
     /// until they come.
     fn load_children_at(&mut self, i: usize) {
-        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet)) else { return };
+        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person) && !p.cast) else {
+            return;
+        };
         p.loading = true;
         p.error = None;
         let (id, kind, series) = (p.item.id.clone(), p.item.kind, p.series.clone());
@@ -2713,6 +3268,7 @@ impl Jellyfin {
             move |api| match kind {
                 Kind::Series => api.seasons(&id),
                 Kind::BoxSet => api.collection(&id),
+                Kind::Person => api.person_titles(&id),
                 _ => api.episodes(&series, &id),
             },
             move |j, r| {
@@ -2727,6 +3283,36 @@ impl Jellyfin {
         );
     }
 
+    /// What the viewer chose for the title of `page` over the user's settings.
+    fn tracks_of(&self, page: &Page) -> tracks::Choice {
+        let over = self.tracks.get(&page.item.id).copied().unwrap_or_default();
+        page.details
+            .as_ref()
+            .map(|d| tracks::choose(&d.media_streams, &self.prefs, &over))
+            .unwrap_or(tracks::Choice { audio: None, subtitle: tracks::Sub::Auto })
+    }
+
+    /// The streams of the page in front and what it starts with.
+    fn page_tracks(&self) -> Option<(Vec<api::MediaStream>, tracks::Choice)> {
+        let p = self.pages.last()?;
+        Some((p.details.as_ref()?.media_streams.clone(), self.tracks_of(p)))
+    }
+
+    /// The viewer's choices for the page in front, if any.
+    fn page_override(&self) -> Option<tracks::Override> {
+        self.tracks.get(&self.pages.last()?.item.id).copied()
+    }
+
+    /// Change what the viewer chose for the page in front.
+    fn choose_tracks(&mut self, change: impl FnOnce(&mut tracks::Override)) {
+        let Some(id) = self.pages.last().map(|p| p.item.id.clone()) else { return };
+        let o = self.tracks.entry(id.clone()).or_default();
+        change(o);
+        if o.is_empty() {
+            self.tracks.remove(&id);
+        }
+    }
+
     fn page_open(&mut self, i: usize) {
         let Some(act) = self.page_rows().get(i).map(|(_, a)| a.clone()) else { return };
         let Some(p) = self.pages.last() else { return };
@@ -2736,17 +3322,23 @@ impl Jellyfin {
             Act::RetryTarget => self.load_targets(),
             Act::Play(item, at) => self.play(item, at),
             Act::Retry => self.load_children(),
+            Act::Cast => self.open_cast(),
+            Act::Tracks => self.open_over(Over::Tracks),
             // A show or a season: every episode of it, asked first.
             Act::Mark(watched) if matches!(p.item.kind, Kind::Series | Kind::Season) => self.open_over(Over::Ask(Question::Mark(watched))),
             Act::Mark(watched) => {
                 let item = p.item.clone();
                 self.mark(item, watched);
             }
+            Act::Favorite(on) => {
+                let id = p.item.id.clone();
+                self.favorite(id, on);
+            }
             Act::Child(c) => {
                 let Some(c) = p.children.get(c).cloned() else { return };
                 match c.kind {
                     // An episode's page: play it, or mark it.
-                    Kind::Season | Kind::Episode | Kind::Movie => self.open(c, series),
+                    Kind::Season | Kind::Episode | Kind::Movie | Kind::Series | Kind::Person => self.open(c, series),
                     _ => self.app.flash("Matte can't open this", Tone::Info),
                 }
             }
@@ -2790,6 +3382,57 @@ impl Jellyfin {
         );
     }
 
+    /// Add the item `id` to the favorites (or take it off) on the server,
+    /// then on every copy of it shown.
+    fn favorite(&mut self, id: String, on: bool) {
+        if self.favoriting {
+            return self.app.flash("Still saving the last one", Tone::Info);
+        }
+        self.favoriting = true;
+        let of = id.clone();
+        self.ask(
+            move |api| api.set_favorite(&id, on),
+            move |j, r| {
+                j.favoriting = false;
+                match r {
+                    Ok(()) => {
+                        j.app.flash(if on { "Added to favorites" } else { "Removed from favorites" }, Tone::Success);
+                        let put = |i: &mut Item| {
+                            if i.id == of {
+                                i.set_favorite(on);
+                            }
+                        };
+                        j.libraries.iter_mut().flat_map(|l| l.items.iter_mut()).for_each(put);
+                        for p in &mut j.pages {
+                            put(&mut p.item);
+                            p.children.iter_mut().for_each(put);
+                        }
+                        for s in &mut j.home.rows {
+                            s.items.iter_mut().for_each(put);
+                        }
+                        // A library showing only favorites asks again.
+                        let only: Vec<usize> =
+                            j.views.iter().enumerate().filter(|(_, v)| j.filters.get(&v.id).is_some_and(|f| f.favorites)).map(|(i, _)| i).collect();
+                        if !only.is_empty() {
+                            j.sortings += 1;
+                            for i in only {
+                                if let Some(l) = j.libraries.get_mut(i) {
+                                    *l = Library::default();
+                                }
+                            }
+                            j.load_section();
+                        }
+                        // The Favorites row changed.
+                        if j.home.loaded {
+                            j.load_home();
+                        }
+                    }
+                    Err(e) => j.app.flash(explain(&e), Tone::Warning),
+                }
+            },
+        );
+    }
+
     /// Everything open asked again: marks, counts, what plays next.
     fn refresh_pages(&mut self) {
         let ids: Vec<String> = self.pages.iter().map(|p| p.item.id.clone()).collect();
@@ -2812,7 +3455,7 @@ impl Jellyfin {
 
     /// What the first button of each show open plays.
     fn load_targets(&mut self) {
-        let shows: Vec<String> = self.pages.iter().filter(|p| p.item.kind == Kind::Series).map(|p| p.item.id.clone()).collect();
+        let shows: Vec<String> = self.pages.iter().filter(|p| p.item.kind == Kind::Series && !p.cast).map(|p| p.item.id.clone()).collect();
         for id in shows {
             let of = id.clone();
             let all_seen = self.pages.iter().find(|p| p.item.id == id).is_some_and(|p| p.item.played());
@@ -2854,14 +3497,21 @@ impl Jellyfin {
         if self.api().is_none() || self.starting {
             return;
         }
+        let (over, prefs) = (self.tracks.get(&item.id).copied().unwrap_or_default(), self.prefs.clone());
         if system::headless() {
-            return self.start_playing(item, at_ms, None);
+            // No server to ask: the page's details are what is known.
+            let fetched = self.api().zip(self.pages.last().filter(|p| p.item.id == item.id)).and_then(|(api, p)| {
+                let d = p.details.clone()?;
+                let choice = tracks::choose(&d.media_streams, &prefs, &over);
+                Some(playing::Fetched { plan: playing::Plan::direct_with(&api, &item.id, None, &d.media_streams, choice), details: d, poster: None })
+            });
+            return self.start_playing(item, at_ms, fetched);
         }
         self.starting = true;
         let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, &cache),
+            move |api| playing::fetch(&api, &it, at_ms, &cache, over, prefs),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -2875,30 +3525,43 @@ impl Jellyfin {
         let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
         let server = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
-        let url = api.stream_url(&item.id);
-        let (about, chapters, streams) = match fetched {
-            Some(f) => (Some(playing::about(&item, &f.details, f.poster.as_deref())), playing::chapters(&f.details), f.details.media_streams),
-            None => (None, vec![], vec![]),
+        let (plan, about, chapters, streams) = match fetched {
+            Some(f) => (f.plan, Some(playing::about(&item, &f.details, f.poster.as_deref())), playing::chapters(&f.details), f.details.media_streams),
+            None => (playing::Plan::direct(&api, &item.id), None, vec![], vec![]),
         };
+        let url = plan.url.clone();
         // The token goes in the headers: the URL is logged and shown. The
-        // sandbox's player takes no subtitle files and no segments to skip
-        // yet.
+        // sandbox's player takes no segments to skip yet.
         let headers = api.headers().into_iter().map(|(name, value)| player::Header { name, value }).collect();
         self.app.play(player::Play {
             url: url.clone(),
             title,
             subtitle: Some(subtitle),
-            start_ms: Some(at_ms as i64),
+            start_ms: Some(at_ms.saturating_sub(plan.offset_ms) as i64),
             headers: Some(headers),
             about,
             chapters: (!chapters.is_empty()).then_some(chapters),
             trickplay: None,
             audio: None,
-            subtitles: None,
+            subtitles: (!plan.subtitles.is_empty()).then_some(plan.subtitles),
             skip: None,
+            audio_stream: plan.audio_stream,
+            subtitle_stream: plan.subtitle_stream,
+            subtitle_external: plan.subtitle_external,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
-        self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });
+        self.playing = Some(Playing {
+            api,
+            item,
+            streams,
+            url,
+            session: plan.session,
+            method: plan.method,
+            offset_ms: plan.offset_ms,
+            started: false,
+            resume_ms,
+            last_ms: at_ms,
+        });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -2910,12 +3573,16 @@ impl Jellyfin {
                 position
             }
         };
-        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), position_ms, paused };
+        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), method: p.method, position_ms, paused };
+        self.teller_job(Job::Tell(told));
+    }
+
+    fn teller_job(&mut self, job: Job) {
         if self.tell.is_none() {
-            self.tell = teller();
+            self.tell = teller(self.app.local_storage().clone());
         }
         if let Some((tx, _)) = &self.tell {
-            let _ = tx.send(told);
+            let _ = tx.send(job);
         }
     }
 
@@ -2924,7 +3591,7 @@ impl Jellyfin {
     fn progress(&mut self, p: player::Event) {
         let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
         let what = if playing.started { Report::Progress } else { Report::Started };
-        let position_ms = p.position_ms.max(0) as u64;
+        let position_ms = p.position_ms.max(0) as u64 + playing.offset_ms;
         playing.started = true;
         playing.last_ms = position_ms;
         self.tell(what, position_ms, p.paused.unwrap_or(false));
@@ -2949,7 +3616,15 @@ impl Jellyfin {
                         self.app.flash(why, Tone::Warning);
                     }
                 }
-                None => self.tell(Report::Stopped, r.position_ms.max(0) as u64, true),
+                None => {
+                    let offset = self.playing.as_ref().map_or(0, |p| p.offset_ms);
+                    self.tell(Report::Stopped, r.position_ms.max(0) as u64 + offset, true)
+                }
+            }
+            // A conversion the player never opened isn't stopped by the
+            // report of a stop, which isn't sent.
+            if let Some(p) = self.playing.as_ref().filter(|p| !p.started && p.method == api::Method::Transcode) {
+                self.teller_job(Job::StopEncoding(p.api.clone(), p.session.clone()));
             }
             let ended = self.playing.take().map(|p| p.item);
             // An episode seen to the end: the next one comes.
@@ -3029,6 +3704,8 @@ impl Jellyfin {
         self.scroll = 0.0;
         if let Some(p) = self.pages.last_mut().filter(|p| p.item.id == n.after) {
             p.item = n.item.clone();
+            (p.details, p.children) = (None, vec![]);
+            self.load_details(n.item.id.clone());
         }
         // Into the next season: the season under the page becomes it too.
         let below = self.pages.len().checked_sub(2).and_then(|i| self.pages.get(i));
@@ -3186,11 +3863,14 @@ impl Jellyfin {
     fn sync_page(&mut self, ui: &JellyfinWindow) {
         // Without a backdrop of its own, a season or an episode shows its
         // show's; and the same for a poster.
-        let backdrop = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.backdrop_id().is_some());
+        // A person's page has their picture, not the film's behind it.
+        let own = self.pages.last().is_some_and(|p| p.item.kind == Kind::Person);
+        let chain: Vec<Item> = self.pages.iter().rev().take(if own { 1 } else { usize::MAX }).map(|p| p.item.clone()).collect();
+        let backdrop = chain.iter().find(|i| i.backdrop_id().is_some()).cloned();
         let backdrop = backdrop.and_then(|i| self.page_backdrop(&i));
         ui.set_has_backdrop(backdrop.is_some());
         ui.set_backdrop(backdrop.unwrap_or_default());
-        let poster = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
+        let poster = chain.iter().find(|i| i.has_poster()).cloned();
         let poster = poster.and_then(|i| self.page_poster(&i));
         ui.set_has_poster(poster.is_some());
         ui.set_poster(poster.unwrap_or_default());
@@ -3202,10 +3882,13 @@ impl Jellyfin {
             .filter(|(_, a)| !matches!(a, Act::Child(_)))
             .map(|(r, _)| PageButton {
                 label: r.label.as_str().into(),
+                filled: r.icon == "heart-solid",
                 icon: match r.icon {
                     "play" => icons.get_play(),
                     "restart" => icons.get_restart(),
                     "check" => icons.get_check(),
+                    "subtitles" => icons.get_subtitles(),
+                    "heart" | "heart-solid" => HEART.into(),
                     _ => Default::default(),
                 },
                 caption: r.description.as_str().into(),
@@ -3217,6 +3900,8 @@ impl Jellyfin {
 
         let Some(p) = self.pages.last() else { return };
         let (kind, title) = match p.item.kind {
+            _ if p.of_people() => (3, "Cast & crew"),
+            Kind::Person => (1, "On this server"),
             Kind::Series => (1, "Seasons"),
             Kind::Season => (2, "Episodes"),
             Kind::BoxSet if p.children.iter().all(|c| c.kind == Kind::Movie) => (1, "Films"),
@@ -3250,15 +3935,7 @@ impl Jellyfin {
             .map(|c| {
                 let (title, subtitle, picture) = match c.kind {
                     Kind::Episode => {
-                        let title = match c.index_number {
-                            Some(n) => format!("{n}. {}", c.name),
-                            None => c.name.clone(),
-                        };
-                        let subtitle = match (c.played(), c.resume_ms()) {
-                            (_, at) if at > 0 => c.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))).unwrap_or_default(),
-                            (true, _) => "Watched".to_string(),
-                            _ => c.runtime_ms().map(minutes).unwrap_or_default(),
-                        };
+                        let (title, subtitle) = (episode_label(c), episode_caption(c));
                         (title, subtitle, self.episode_still(c))
                     }
                     Kind::Season => {
@@ -3271,6 +3948,7 @@ impl Jellyfin {
                         let picture = if c.has_poster() { self.poster(c) } else { self.poster(&show) };
                         (c.name.clone(), subtitle, picture)
                     }
+                    Kind::Person => (c.name.clone(), c.role.clone(), self.poster(c)),
                     _ => {
                         let subtitle = c.production_year.map(|y| y.to_string()).unwrap_or_default();
                         (c.name.clone(), subtitle, self.poster(&c.poster_item()))
@@ -3285,11 +3963,27 @@ impl Jellyfin {
                     loading,
                     progress: c.progress(),
                     watched: c.played() && c.kind != Kind::Season,
+                    favorite: c.favorite() && c.kind != Kind::Season,
                 }
             })
             .collect();
         update_model(&self.m_shelf, tiles);
         update_model(&self.m_rows, Vec::new());
+        let facts = match self.pages.last().filter(|p| !p.cast) {
+            Some(p) => {
+                let d = p.details.as_ref();
+                PageFacts {
+                    facts: d.map(title::facts).unwrap_or_default().into(),
+                    badges: ModelRc::new(VecModel::from(
+                        d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>(),
+                    )),
+                    tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
+                    warning: p.cannot_play(self.tracks_of(p).audio).map(|w| decode::conversion(&w)).unwrap_or_default().into(),
+                }
+            }
+            None => PageFacts::default(),
+        };
+        ui.set_page_facts(facts);
         ui.set_shelf_kind(kind);
         ui.set_shelf_title(title.into());
         ui.set_shelf_first(first as i32);
@@ -3527,39 +4221,131 @@ impl Jellyfin {
         Some((self.nav.home_cols.first().copied().unwrap_or(0).min(n.saturating_sub(1)), n))
     }
 
-    /// Next up's cards, placed (the row slid to keep the focused one in
-    /// view); the focused card's index, and whether Watch has the focus.
+    /// Home's rows under the featured title (Next up, Favorites), their
+    /// cards placed (each row slid to keep its focused card in view); the
+    /// focused card's index in the cards, and whether Watch has the focus.
     fn home_cards(&mut self) -> (Vec<HomeHead>, Vec<HomeCard>, i32, bool) {
         self.scroll = 0.0;
         let row = self.nav.home_row.min(self.home.rows.len().saturating_sub(1));
         let on_watch = self.nav.in_content && row == 0 && self.featured().is_some();
-        let Some(r) = self.home.rows.iter().position(|s| s.kind == ShelfKind::NextUp) else {
-            return (Vec::new(), Vec::new(), -1, on_watch);
-        };
-        let items = self.home.rows[r].items.clone();
-        let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
-        // The focus moves right until the third card, then the row.
-        let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
-        let mut cards = Vec::new();
-        for (c, i) in items.iter().enumerate() {
-            let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { Picture::Coming };
-            let (has_poster, poster, loading) = picture.tile();
-            let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
-            let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
-                (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
-                    let at = format!("S{s} · E{e}");
-                    (i.series_name.clone(), left.map(|l| format!("{at} · {l}")).unwrap_or(at))
+        let shelves: Vec<usize> = (0..self.home.rows.len()).filter(|&r| self.home.rows[r].kind != ShelfKind::Featured).collect();
+        let lift = self.home_lift();
+        let (mut heads, mut cards, mut focus) = (Vec::new(), Vec::new(), -1);
+        for (k, &r) in shelves.iter().enumerate() {
+            let y = k as f32 * HOME_ROW_PITCH - lift;
+            let kind = self.home.rows[r].kind;
+            let items = self.home.rows[r].items.clone();
+            let col = self.nav.home_cols.get(r).copied().unwrap_or(0).min(items.len().saturating_sub(1));
+            // The focus moves right until the third card, then the row.
+            let off = col.saturating_sub(CARD_ACROSS - 2).min(items.len().saturating_sub(CARD_ACROSS));
+            for (c, i) in items.iter().enumerate() {
+                let picture = if c + 1 >= off && c <= off + CARD_ACROSS + 1 { self.card_picture(i) } else { Picture::Coming };
+                let (has_poster, poster, loading) = picture.tile();
+                let left = Some(i.resume_ms()).filter(|at| *at > 0).and_then(|at| i.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))));
+                let (name, sub) = match (i.kind, i.parent_index_number, i.index_number) {
+                    (Kind::Episode, Some(s), Some(e)) if !i.series_name.is_empty() => {
+                        let at = format!("S{s} · E{e}");
+                        (i.series_name.clone(), left.map(|l| format!("{at} · {l}")).unwrap_or(at))
+                    }
+                    _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
+                };
+                cards.push(HomeCard {
+                    tile: PosterTile {
+                        title: name.into(),
+                        subtitle: sub.into(),
+                        has_poster,
+                        poster,
+                        loading,
+                        progress: i.progress(),
+                        watched: false,
+                        // The row says so already.
+                        favorite: i.favorite() && kind != ShelfKind::Favorites,
+                    },
+                    x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
+                    y,
+                    w: CARD.0 as f32,
+                    h: CARD.1 as f32,
+                });
+                if self.nav.in_content && row == r && c == col {
+                    focus = cards.len() as i32 - 1;
                 }
-                _ => (i.name.clone(), left.or(i.production_year.map(|y| y.to_string())).unwrap_or_default()),
-            };
-            cards.push(HomeCard {
-                tile: PosterTile { title: name.into(), subtitle: sub.into(), has_poster, poster, loading, progress: i.progress(), watched: false },
-                x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
-                y: 0.0,
-            });
+            }
+            heads.push(HomeHead { title: self.home.rows[r].title.clone().into(), y });
         }
-        let focus = if self.nav.in_content && row == r { col as i32 } else { -1 };
-        (vec![HomeHead { title: self.home.rows[r].title.clone().into(), y: 0.0 }], cards, focus, on_watch)
+        (heads, cards, focus, on_watch)
+    }
+
+    /// Search's rows, placed in the screen's coordinates before scrolling:
+    /// the heads, the cards, the focused card's index in them (-1: none),
+    /// and how far the rows scroll (none until the focus is past the first).
+    fn search_cards(&mut self) -> (Vec<HomeHead>, Vec<HomeCard>, i32, f32) {
+        let rows = self.found_rows();
+        self.nav.home_cols.resize(rows.len(), 0);
+        let on = self.nav.in_content && !self.nav.on_bar;
+        let focused = self.nav.home_row.min(rows.len() - 1);
+        let (mut heads, mut cards, mut focus, mut scroll) = (Vec::new(), Vec::new(), -1, 0.0);
+        let (mut top, mut start) = (SEARCH_TOP, 0);
+        for (r, &(group, n)) in rows.iter().enumerate() {
+            let (size, pitch, across, height) =
+                if group.wide() { (CARD, CARD_PITCH, CARD_ACROSS, CARD.1 as f32) } else { (POSTER, POSTER_PITCH, COLUMNS, POSTER.1 as f32) };
+            let col = self.nav.home_cols[r].min(n - 1);
+            // The focus moves right until the third card, then the row.
+            let off = col.saturating_sub(across - 2).min(n.saturating_sub(across));
+            if r == focused && on && r > 0 {
+                scroll = top - SEARCH_FOCUS_Y;
+            }
+            let items: Vec<Item> = self.libraries[self.nav.section].items.iter().skip(start).take(n).cloned().collect();
+            for (c, i) in items.iter().enumerate() {
+                let near = c + 1 >= off && c <= off + across + 1;
+                let picture = match (near, group) {
+                    (false, _) => Picture::Coming,
+                    (_, results::Group::Episodes) => self.card_picture(i),
+                    _ => self.poster(i),
+                };
+                let (has_poster, poster, loading) = picture.tile();
+                let subtitle = match group {
+                    results::Group::Episodes => results::episode_line(i),
+                    results::Group::Collections => "Collection".into(),
+                    results::Group::People => String::new(),
+                    _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
+                };
+                cards.push(HomeCard {
+                    tile: PosterTile {
+                        title: i.name.as_str().into(),
+                        subtitle: subtitle.into(),
+                        has_poster,
+                        poster,
+                        loading,
+                        progress: i.progress(),
+                        watched: i.played() && i.kind != Kind::Episode,
+                        favorite: i.favorite(),
+                    },
+                    x: 96.0 + (c as f32 - off as f32) * pitch,
+                    y: top + SEARCH_HEAD,
+                    w: size.0 as f32,
+                    h: size.1 as f32,
+                });
+                if on && r == focused && c == col {
+                    focus = cards.len() as i32 - 1;
+                }
+            }
+            heads.push(HomeHead { title: group.title().into(), y: top });
+            top += SEARCH_HEAD + height + SEARCH_CAPTION + SEARCH_GAP;
+            start += n;
+        }
+        (heads, cards, focus, scroll)
+    }
+
+    /// How far Home's rows slide up: once the focus is on the second, the
+    /// featured title is out of the way.
+    fn home_lift(&self) -> f32 {
+        let past_first = self.nav.in_content
+            && self.home.rows.iter().enumerate().filter(|(_, s)| s.kind != ShelfKind::Featured).skip(1).any(|(r, _)| r == self.nav.home_row);
+        if past_first {
+            HOME_LIFT
+        } else {
+            0.0
+        }
     }
 
     /// The next featured title, every `FEATURED_EVERY`, while Home is on
@@ -3580,7 +4366,8 @@ impl Jellyfin {
         if !self.featured_timer.running() {
             self.featured_timer.start(slint::TimerMode::Repeated, FEATURED_EVERY, || with(|j| j.featured_turn()));
         }
-        let shown = self.featured_shown();
+        // Slid out of the way by the rows under it.
+        let shown = self.featured_shown().filter(|_| self.home_lift() == 0.0);
         ui.set_featured_count(shown.map_or(0, |(_, n)| n as i32));
         ui.set_featured_index(shown.map_or(0, |(i, _)| i as i32));
         let item = shown.and_then(|(i, _)| self.featured().map(|f| f.items[i].clone()));
@@ -3606,7 +4393,7 @@ impl Jellyfin {
                 d.extend(i.runtime_ms().map(minutes));
                 (i.series_name.clone(), d.join(" · "))
             }
-            _ => (i.name.clone(), details(&i)),
+            _ => (i.name.clone(), details(&i, None)),
         };
         if let (at, Some(t)) = (i.resume_ms(), i.runtime_ms()) {
             if at > 0 {
@@ -3707,7 +4494,8 @@ impl Jellyfin {
         ui.set_jumping(self.libraries.get(self.nav.section).is_some_and(|l| l.want.is_some()));
         ui.set_query(self.query.as_str().into());
         let s = self.sort();
-        ui.set_sort_text(format!("{} · {}", s.by.label(), s.order()).into());
+        let found = self.libraries.get(self.nav.section).and_then(|l| l.found);
+        ui.set_sort_text(filter::bar_text(s, &self.filter(), found).into());
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         match place {
@@ -3719,8 +4507,28 @@ impl Jellyfin {
             }
             Place::Over if matches!(self.over.last(), Some(Over::Sort)) => {
                 let name = self.views.get(self.nav.section).map(|v| v.name.as_str()).unwrap_or_default();
-                title = format!("Sort {name}");
+                title = format!("Sort and filter {name}");
                 info = "Kept for this library.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Genre)) => {
+                title = "Genre".into();
+                info = "Only the titles of this genre.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Tracks)) => {
+                title = "Audio & subtitles".into();
+                info = "For this title, until the app closes. Otherwise your Jellyfin settings choose.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Audio)) => {
+                title = "Audio".into();
+                info = "The sound it starts with.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Subtitles)) => {
+                title = "Subtitles".into();
+                info = "Shown from the start. You can still change them while it plays.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Decade)) => {
+                title = "Decade".into();
+                info = "Only the titles released in these ten years.".into();
             }
             Place::Over if self.code().is_some() => {
                 title = "Enter this code on your phone".into();
@@ -3785,10 +4593,11 @@ impl Jellyfin {
                     if l.items.is_empty() {
                         empty = match (&l.error, l.next) {
                             (Some(e), _) => e.clone(),
-                            _ if searching && self.query.is_empty() => "Find a film or a show by its name.".into(),
+                            _ if searching && self.query.is_empty() => "Find a film, show, episode, person or collection by its name.".into(),
                             (None, None) if searching => "Searching…".into(),
                             (None, None) => "Loading…".into(),
-                            _ if searching => format!("No film or show matches “{}”.", self.query),
+                            _ if searching => format!("Nothing matches “{}”.", self.query),
+                            _ if !self.filter().is_empty() => "No titles match these filters.".into(),
                             _ => match view.map(|v| v.kind) {
                                 Some(ViewKind::Films) => "This library has no films.".into(),
                                 Some(ViewKind::Shows) => "This library has no shows.".into(),
@@ -3802,12 +4611,21 @@ impl Jellyfin {
             Place::Page => {
                 if let Some(p) = self.pages.last() {
                     title = full_name(&p.item);
-                    info = details(&p.item);
-                    overview = p.item.overview.clone();
+                    info = if p.cast { "Cast & crew".into() } else { details(&p.item, p.details.as_ref()) };
+                    overview = if p.cast { String::new() } else { p.item.overview.clone() };
+                    // On a season's episode: its own title, air date and overview.
+                    let buttons = self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count();
+                    let focused = self.nav.row.checked_sub(buttons).and_then(|c| p.children.get(c));
+                    if let Some(e) = focused.filter(|_| p.item.kind == Kind::Season) {
+                        title = full_name(e);
+                        info = episode_info(e);
+                        overview = e.overview.clone();
+                    }
                     if !p.playable() && p.children.is_empty() {
                         empty = match (&p.error, p.loading) {
                             (Some(e), _) => e.clone(),
                             (None, true) => "Loading…".into(),
+                            _ if p.item.kind == Kind::Person => "None of their films or shows is on this server.".into(),
                             _ => "Nothing to watch here.".into(),
                         };
                     }
@@ -3820,7 +4638,9 @@ impl Jellyfin {
         ui.set_empty_text(empty.into());
         ui.set_error(place == Place::Over && self.error.is_some());
         ui.set_step(match self.over.last() {
-            Some(Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort) => 0,
+            Some(
+                Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort | Over::Genre | Over::Decade | Over::Tracks | Over::Audio | Over::Subtitles,
+            ) => 0,
             _ if self.addressing() => 1,
             _ => 2,
         });
@@ -3856,7 +4676,20 @@ impl Jellyfin {
             self.home_hero(&ui);
             return;
         }
+        if grid && searching && !self.found_rows().is_empty() {
+            let (heads, cards, focus, scroll) = self.search_cards();
+            update_model(&self.m_tiles, Vec::new());
+            update_model(&self.m_heads, heads);
+            update_model(&self.m_home, cards);
+            self.scroll = scroll;
+            ui.set_focus_index(focus);
+            ui.set_first(0);
+            ui.set_scroll(scroll);
+            return;
+        }
         if grid {
+            update_model(&self.m_heads, Vec::new());
+            update_model(&self.m_home, Vec::new());
             let item = self.nav.item;
             // At the top (the tabs and the bar showing) until the focus is
             // past the first row; then the focused row at one height.
@@ -3890,6 +4723,7 @@ impl Jellyfin {
                         loading,
                         progress: i.progress(),
                         watched: i.played(),
+                        favorite: i.favorite(),
                     }
                 })
                 .collect();
@@ -3959,6 +4793,21 @@ mod tests {
         assert_eq!(full_name(&e), "S1 · E2 · Pilot");
         e.kind = Kind::Movie;
         assert_eq!(full_name(&e), "Pilot");
+    }
+
+    #[test]
+    fn episodes_are_labelled_with_number_and_date() {
+        let e: Item = serde_json::from_value(serde_json::json!({
+            "Id": "a", "Name": "Pilot", "Type": "Episode", "IndexNumber": 5, "PremiereDate": "2024-03-12T00:00:00.0000000Z",
+            "RunTimeTicks": 36_000_000_000u64, "UserData": {"PlaybackPositionTicks": 12_000_000_000u64}
+        }))
+        .unwrap();
+        assert_eq!(episode_label(&e), "E5 · Pilot");
+        assert_eq!(episode_caption(&e), "40 min left · 12 Mar 2024");
+        assert_eq!(episode_info(&e), "12 Mar 2024 · 1 h 00 min · 40 min left");
+        let mut special = Item::default();
+        special.name = "Special".into();
+        assert_eq!(episode_label(&special), "Special");
     }
 
     #[test]

@@ -3,11 +3,12 @@
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
 //!
-//! The sandbox's player (`org.matte.player.v1`) takes no subtitle files and
-//! no segments to skip yet: the server's aren't fetched.
+//! The sandbox's player (`org.matte.player.v1`) takes no segments to skip
+//! yet: the server's aren't fetched.
 
-use crate::api::{Api, Details, Item, Kind, MediaStream};
-use crate::system::player::{About, Chapter, Credit};
+use crate::api::{Api, Details, Item, Kind, MediaStream, Method, PlaybackInfo};
+use crate::system::player::{About, Chapter, Credit, Subtitle, MAX_SUBTITLES};
+use crate::tracks::{self, Choice, Override, Prefs, Sub};
 use matte_storage::CacheStorage;
 use std::path::{Path, PathBuf};
 
@@ -28,16 +29,160 @@ fn key(id: &str) -> String {
 /// What is fetched before playing.
 pub struct Fetched {
     pub details: Details,
+    /// How to play it: as it is, or as the server converts it.
+    pub plan: Plan,
     /// In the cache (`/cache`): the shell copies it when `Play` names it.
     pub poster: Option<PathBuf>,
 }
 
-/// The item's details and its poster (on a worker thread). The poster is
-/// best effort: without it, About shows the rest.
-pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, matte_http::Error> {
+/// The item's details and its poster, and how to play it with the tracks
+/// the user's settings (`known` when the server can't be asked now) and the
+/// viewer's `over` choose (on a worker thread). The poster is best effort:
+/// without it, About shows the rest.
+pub fn fetch(api: &Api, item: &Item, at_ms: u64, cache: &CacheStorage, over: Override, known: Prefs) -> Result<Fetched, matte_http::Error> {
     let details = api.details(&item.id)?;
     let poster = poster(api, item, cache);
-    Ok(Fetched { details, poster })
+    // Their settings as they are now: changed on another device meanwhile.
+    let prefs = api.account().map(|a| a.tracks).unwrap_or(known);
+    let choice = tracks::choose(&details.media_streams, &prefs, &over);
+    let (audio, subtitle) = (
+        choice.audio,
+        match choice.subtitle {
+            Sub::Auto => None,
+            Sub::Off => Some(-1),
+            Sub::Stream(i) => Some(i),
+        },
+    );
+    let info = api.playback_info(&item.id, &crate::decode::device_profile(), at_ms, audio, subtitle);
+    let mut plan = plan(api, &item.id, info, &details.media_streams, choice);
+    // A conversion starts where asked, at its own 0.
+    if plan.method == Method::Transcode {
+        plan.offset_ms = at_ms;
+    }
+    Ok(Fetched { details, plan, poster })
+}
+
+/// What the player is given to open a title, and what the server is told
+/// about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub url: String,
+    pub method: Method,
+    /// Names this playback to the server: its own when it converts.
+    pub session: String,
+    /// The starting tracks (decision 0062): the file's own audio and
+    /// subtitle streams by their index in it (-1: no subtitles), or
+    /// `subtitle_external`, a place in `subtitles`. Neither with a
+    /// conversion: the server picked the sound, and its streams aren't the
+    /// file's.
+    pub audio_stream: Option<i64>,
+    pub subtitle_stream: Option<i64>,
+    pub subtitle_external: Option<i64>,
+    /// The subtitles in files of their own: those next to the video, or
+    /// the ones the server delivers apart from its conversion.
+    pub subtitles: Vec<Subtitle>,
+    /// Where in the title the player's 0 is: a conversion can't be sought
+    /// into, the server starts it where playback starts.
+    pub offset_ms: u64,
+}
+
+impl Plan {
+    /// The file as it is, with no tracks said: what was done before the
+    /// server was asked (and what is done when it can't be).
+    pub fn direct(api: &Api, id: &str) -> Plan {
+        Plan {
+            url: api.stream_url(id),
+            method: Method::DirectPlay,
+            session: crate::session::device_id(),
+            audio_stream: None,
+            subtitle_stream: None,
+            subtitle_external: None,
+            subtitles: vec![],
+            offset_ms: 0,
+        }
+    }
+
+    /// The file as it is, with these tracks (what `streams` says of it).
+    pub fn direct_with(api: &Api, id: &str, session: Option<String>, streams: &[MediaStream], choice: Choice) -> Plan {
+        let external: Vec<&MediaStream> =
+            streams.iter().filter(|s| s.kind == "Subtitle" && s.is_external && s.is_text_subtitle_stream).take(MAX_SUBTITLES).collect();
+        let subtitles: Vec<Subtitle> = external
+            .iter()
+            .enumerate()
+            .filter_map(|(n, s)| {
+                let url = api.server_url(&format!("/Videos/{id}/{id}/Subtitles/{}/0/Stream.vtt", s.index))?;
+                Some(subtitle(url, s, n + 1))
+            })
+            .collect();
+        let (mut subtitle_stream, mut subtitle_external) = (None, None);
+        match choice.subtitle {
+            Sub::Auto => {}
+            Sub::Off => subtitle_stream = Some(-1),
+            Sub::Stream(i) => match external.iter().position(|s| s.index == i) {
+                // A file next to the video: its place in the list given.
+                Some(p) if p < subtitles.len() => subtitle_external = Some(p as i64),
+                Some(_) => {}
+                None => subtitle_stream = Some(i),
+            },
+        }
+        let session = session.unwrap_or_else(crate::session::device_id);
+        Plan { audio_stream: choice.audio, subtitle_stream, subtitle_external, subtitles, session, ..Plan::direct(api, id) }
+    }
+}
+
+/// A subtitle file for the player, named as the Subtitles list will show it.
+fn subtitle(url: String, s: &MediaStream, n: usize) -> Subtitle {
+    let (name, _) = tracks::subtitle_label(s, n);
+    Subtitle {
+        url,
+        language: Some(s.language.clone()).filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("und")),
+        name: Some(name),
+        default: Some(false),
+        forced: Some(s.is_forced),
+    }
+}
+
+/// How to play `id` from what the server said of it for this box. The file
+/// as it is when the server agrees, else its conversion; and the file as it
+/// is when the server couldn't say, or sent something that isn't a path on
+/// itself: the player then refuses what it can't decode, as before.
+pub fn plan(api: &Api, id: &str, info: Result<PlaybackInfo, matte_http::Error>, streams: &[MediaStream], choice: Choice) -> Plan {
+    let info = match info {
+        Ok(i) => i,
+        Err(e) => {
+            log::info!("jellyfin: playing as it is, the server wasn't asked how: {e}");
+            return Plan::direct_with(api, id, None, streams, choice);
+        }
+    };
+    let source = info.media_sources.iter().find(|s| s.id == id).or_else(|| info.media_sources.first());
+    let session = Some(info.play_session_id.clone()).filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let direct = || Plan::direct_with(api, id, session.clone(), streams, choice);
+    let Some(source) = source else { return direct() };
+    if source.supports_direct_play || source.transcoding_url.is_empty() {
+        return direct();
+    }
+    let Some((url, session)) = api.server_url(&source.transcoding_url).zip(session.clone()) else {
+        log::warn!("jellyfin: the server's conversion can't be used, playing as it is");
+        return direct();
+    };
+    // The server converted with the sound and the subtitles asked for
+    // (their numbers in the file are of no use to the player here); the
+    // subtitles it delivers as files of their own are the player's to show.
+    let delivered: Vec<(&MediaStream, String)> = source
+        .media_streams
+        .iter()
+        .filter(|s| s.kind == "Subtitle" && s.delivery_method == "External")
+        .take(MAX_SUBTITLES)
+        .filter_map(|s| api.server_url(&s.delivery_url).map(|u| (s, u)))
+        .collect();
+    let subtitles: Vec<Subtitle> = delivered.iter().enumerate().map(|(n, (s, u))| subtitle(u.clone(), s, n + 1)).collect();
+    let (mut subtitle_stream, mut subtitle_external) = (None, None);
+    match choice.subtitle {
+        Sub::Off => subtitle_stream = Some(-1),
+        Sub::Stream(i) => subtitle_external = delivered.iter().position(|(s, _)| s.index == i).map(|p| p as i64),
+        Sub::Auto => {}
+    }
+    Plan { url, method: Method::Transcode, session, audio_stream: None, subtitle_stream, subtitle_external, subtitles, offset_ms: 0 }
 }
 
 /// The poster, kept in the app's cache: the system may take it away, and it
@@ -129,6 +274,58 @@ pub fn why_not_played(item: &Item, error: &str, streams: &[MediaStream]) -> Opti
 mod tests {
     use super::*;
 
+    fn api() -> Api {
+        Api::new(matte_http::Client::default(), "http://nas:8096", "dev", None)
+    }
+
+    fn info(json: &str) -> Result<PlaybackInfo, matte_http::Error> {
+        Ok(serde_json::from_str(json).unwrap())
+    }
+
+    const AUTO: Choice = Choice { audio: None, subtitle: Sub::Auto };
+
+    fn streams() -> Vec<MediaStream> {
+        let s = |kind: &str, index, language: &str, external: bool| MediaStream {
+            kind: kind.into(),
+            index,
+            language: language.into(),
+            is_external: external,
+            is_text_subtitle_stream: kind == "Subtitle",
+            ..Default::default()
+        };
+        vec![s("Video", 0, "", false), s("Audio", 1, "fre", false), s("Audio", 2, "eng", false), s("Subtitle", 3, "eng", false), s("Subtitle", 4, "fre", true)]
+    }
+
+    #[test]
+    fn a_file_the_server_sends_as_it_is_plays_as_it_is() {
+        let p = plan(&api(), "00ff", info(r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","SupportsDirectPlay":true}]}"#), &[], AUTO);
+        assert_eq!((p.method, p.session.as_str()), (Method::DirectPlay, "ps1"));
+        assert_eq!(p.url, "http://nas:8096/Videos/00ff/stream?static=true&mediaSourceId=00ff");
+    }
+
+    #[test]
+    fn a_file_the_box_cannot_play_is_the_servers_conversion_without_its_token() {
+        let json = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
+            "TranscodingUrl":"/videos/00ff/stream.mkv?MediaSourceId=00ff&api_key=secret&PlaySessionId=ps2"}]}"#;
+        let p = plan(&api(), "00ff", info(json), &[], AUTO);
+        assert_eq!((p.method, p.session.as_str()), (Method::Transcode, "ps2"));
+        assert_eq!(p.url, "http://nas:8096/videos/00ff/stream.mkv?MediaSourceId=00ff&PlaySessionId=ps2");
+    }
+
+    #[test]
+    fn what_cannot_be_used_plays_as_it_is() {
+        let other = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff","TranscodingUrl":"http://evil.example/stream.mkv"}]}"#;
+        let nothing = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff"}]}"#;
+        let no_session = r#"{"MediaSources":[{"Id":"00ff","TranscodingUrl":"/videos/00ff/stream.mkv"}]}"#;
+        for json in [other, nothing, no_session, r#"{}"#] {
+            let p = plan(&api(), "00ff", info(json), &[], AUTO);
+            assert_eq!(p.method, Method::DirectPlay, "{json}");
+            assert!(p.url.contains("static=true") && !p.session.is_empty());
+        }
+        let p = plan(&api(), "00ff", Err(matte_http::Error::Status(500)), &[], AUTO);
+        assert_eq!(p.method, Method::DirectPlay);
+    }
+
     #[test]
     fn why_a_title_did_not_play_names_the_stream_at_fault() {
         let mut film = Item::default();
@@ -184,5 +381,45 @@ mod tests {
         assert_eq!(c.iter().map(|c| (c.title.as_deref(), c.start_ms)).collect::<Vec<_>>(), [(Some("Previously on"), 0), (Some("Intro"), 15_000)]);
         let one: Details = serde_json::from_str(r#"{"Chapters":[{"Name":"Chapter 1","StartPositionTicks":0}],"People":null}"#).unwrap();
         assert!(chapters(&one).is_empty(), "one chapter: no button");
+    }
+
+    #[test]
+    fn a_file_played_as_it_is_starts_with_the_chosen_tracks_of_the_file() {
+        let direct = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","SupportsDirectPlay":true}]}"#;
+        // English sound, the French subtitles are a file next to the video.
+        let p = plan(&api(), "00ff", info(direct), &streams(), Choice { audio: Some(2), subtitle: Sub::Stream(4) });
+        assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external), (Some(2), None, Some(0)));
+        assert_eq!(p.subtitles.len(), 1);
+        assert_eq!(p.subtitles[0].url, "http://nas:8096/Videos/00ff/00ff/Subtitles/4/0/Stream.vtt");
+        assert_eq!((p.subtitles[0].language.as_deref(), p.subtitles[0].name.as_deref()), (Some("fre"), Some("French")));
+        // An embedded one is the file's, by its number; none at all is -1.
+        let p = plan(&api(), "00ff", info(direct), &streams(), Choice { audio: None, subtitle: Sub::Stream(3) });
+        assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external), (None, Some(3), None));
+        let p = plan(&api(), "00ff", info(direct), &streams(), Choice { audio: None, subtitle: Sub::Off });
+        assert_eq!((p.subtitle_stream, p.subtitle_external), (Some(-1), None));
+        // No opinion: the player's pick, the file next to the video offered.
+        let p = plan(&api(), "00ff", info(direct), &streams(), AUTO);
+        assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external, p.subtitles.len()), (None, None, None, 1));
+    }
+
+    #[test]
+    fn a_converted_file_takes_its_tracks_from_the_servers_answer() {
+        let json = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
+            "TranscodingUrl":"/videos/00ff/stream.mkv?AudioStreamIndex=2&PlaySessionId=ps2",
+            "MediaStreams":[
+              {"Type":"Subtitle","Index":3,"Language":"eng","DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt?api_key=secret"},
+              {"Type":"Subtitle","Index":4,"Language":"fre","DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/4/0/Stream.vtt"},
+              {"Type":"Subtitle","Index":5,"Language":"jpn","DeliveryMethod":"Encode"}]}]}"#;
+        let p = plan(&api(), "00ff", info(json), &streams(), Choice { audio: Some(2), subtitle: Sub::Stream(4) });
+        assert_eq!(p.method, Method::Transcode);
+        // The file's numbers mean nothing to the player here.
+        assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external), (None, None, Some(1)));
+        let urls: Vec<&str> = p.subtitles.iter().map(|s| s.url.as_str()).collect();
+        assert_eq!(urls, ["http://nas:8096/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt", "http://nas:8096/Videos/00ff/00ff/Subtitles/4/0/Stream.vtt"]);
+        // Burnt in by the server: nothing to say.
+        let p = plan(&api(), "00ff", info(json), &streams(), Choice { audio: None, subtitle: Sub::Stream(5) });
+        assert_eq!((p.subtitle_stream, p.subtitle_external), (None, None));
+        let p = plan(&api(), "00ff", info(json), &streams(), Choice { audio: None, subtitle: Sub::Off });
+        assert_eq!(p.subtitle_stream, Some(-1));
     }
 }

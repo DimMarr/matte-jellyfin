@@ -6,6 +6,54 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A title's page says more: its rating, the community's score and the
+  critics', its genres and director, labels for the file (4K, HDR10,
+  Dolby Vision, 5.1, Atmos) and the languages of its audio and subtitles.
+- A film or episode whose file has audio or video the box can't decode
+  says so under Play ("Plays with the sound converted by the server
+  (DTS-HD MA audio)").
+- Files the box can't decode are converted by the server instead of
+  refused: the app asks it (`PlaybackInfo`) how to play each title for this
+  box, and plays its converted stream when the file can't go as it is. The video
+  is copied when the box takes it, so a DTS-HD or TrueHD sound alone is
+  converted. The server is told it is a transcode and is asked to stop
+  converting when playback ends. Needs transcoding allowed for the user
+  on the server.
+- A title starts with the audio and subtitles your Jellyfin settings ask
+  for (preferred languages, the subtitle mode, "play default audio
+  track"), instead of whatever the file flags: pick French subtitles and
+  English audio once in Jellyfin and a multi-language file starts that
+  way. The two-letter and three-letter codes of a language are the same
+  (fre and fra, ger and deu).
+- An "Audio & subtitles" button on a film or episode's page lists the
+  file's sounds and subtitles (with Off), checks the ones in use, and
+  keeps your choice for that title until the app closes. Play and Resume
+  use it. Subtitle files next to the video are offered too.
+- The cast and crew of a film or an episode, as photos under its buttons;
+  a show has a "Cast & crew" button. OK on a person opens their films and
+  shows on the server.
+- Favorites: a Favorite button (its heart filled when it is one) on a film,
+  show, episode or collection's page, a heart on the poster of each
+  favorite, and a Favorites row on Home.
+- A library's bar is now "Sort & filter": besides the sort, it filters
+  the titles by Unwatched, Favorites, 4K, genre and decade, and says how
+  many match. The filters are kept for each library, and the letter rail
+  follows them. (There is no HDR filter: Jellyfin can't filter by it.)
+- A season's episodes show their still, "E5 · Name", runtime and air date,
+  and the focused one shows its title, air date and overview above.
+- Search finds episodes, people and collections too, besides films and
+  shows: one row for each kind that has results (up to 24 of each), with
+  an episode's still captioned "Show · S1 · E2". OK opens its page.
+- Films left in the middle are on TV OS's Up next row too, with the
+  episodes, most recently played first, saying how long is left ("42 min
+  left").
+- Where playback stopped is kept when the server couldn't be told (the
+  Wi-Fi dropped at the end of a film), and told at the next start or the
+  next report that goes through, unless the title was played since on
+  another device.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added

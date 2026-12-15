@@ -27,6 +27,9 @@ export struct HomeCard {
     tile: PosterTile,
     x: length,
     y: length,
+    // The picture's size: 16:9 on Home, 2:3 or 16:9 in Search.
+    w: length,
+    h: length,
 }
 
 // A user: their picture in a circle, or their initial on their colour; a
@@ -180,6 +183,9 @@ export component BrowseView {
     property <length> grid-pitch-y: 452px;
     property <length> watch-y: 560px;
     property <length> next-up-top: 668px;
+    // Home's rows start there; Search's are placed from the top of the screen.
+    property <length> rows-top: root.home ? root.next-up-top : 0px;
+    property <length> search-lift: root.home ? 0px : root.s;
 
     if root.home && root.has-backdrop: Image {
         width: root.width;
@@ -299,8 +305,9 @@ export component BrowseView {
     // Next up: 16:9 cards, the row slides to keep the focused one in view.
     for h in root.home-heads: Text {
         x: Theme.margin-x;
-        y: root.next-up-top;
-        visible: root.home;
+        y: root.rows-top + h.y - root.search-lift;
+        visible: root.home || root.kind == 1;
+        animate y { duration: Theme.row-scroll; easing: Theme.ease; }
         text: h.title;
         color: Theme.text;
         font-family: Theme.ui-font;
@@ -309,16 +316,16 @@ export component BrowseView {
     }
     for c[i] in root.home-cards: Poster {
         x: c.x;
-        y: root.next-up-top + 56px;
-        visible: root.home;
-        animate x { duration: Theme.row-scroll; easing: Theme.ease; }
-        picture-width: 352px;
-        picture-height: 198px;
+        y: root.rows-top + c.y - root.search-lift + (root.home ? 56px : 0px);
+        visible: root.home || root.kind == 1;
+        animate x, y { duration: Theme.row-scroll; easing: Theme.ease; }
+        picture-width: c.w;
+        picture-height: c.h;
         tile: c.tile;
         focused: root.active && root.in-content && root.focus-index == i;
     }
 
-    // A library's sort, above its posters.
+    // A library's sort and filters, above its posters.
     if root.kind == 0: sort-bar := Rectangle {
         property <bool> focused: root.active && root.in-content && root.on-bar;
         property <length> grow: self.focused ? 3px : 0px;
@@ -342,7 +349,7 @@ export component BrowseView {
             }
             Text {
                 vertical-alignment: center;
-                text: "Sort: " + root.sort-text;
+                text: root.sort-text;
                 color: sort-bar.focused ? Theme.ground : Theme.text;
                 font-family: Theme.ui-font;
                 font-size: 24px;
@@ -370,7 +377,7 @@ export component BrowseView {
             x: 76px;
             width: parent.width - 104px;
             height: parent.height;
-            text: root.query != "" ? root.query : "Search films and shows";
+            text: root.query != "" ? root.query : "Search films, shows, episodes and people";
             overflow: elide;
             vertical-alignment: center;
             color: parent.focused ? Theme.ground : root.query != "" ? Theme.text : Theme.text-2;

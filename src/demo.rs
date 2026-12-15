@@ -53,10 +53,10 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // when they came in use).
         "account-demo" => {
             let tag = j.session.user().and_then(|u| u.image_tag.clone());
-            j.account_known(crate::Account { image_tag: tag, may_change_picture: true });
+            j.account_known(crate::Account { image_tag: tag, may_change_picture: true, ..Default::default() });
         }
         // The panel is open: the server's answer comes only now.
-        "late-account-demo" => j.account_known(crate::Account { image_tag: None, may_change_picture: true }),
+        "late-account-demo" => j.account_known(crate::Account { image_tag: None, may_change_picture: true, ..Default::default() }),
         // Ana and Leo signed in, Leo last, then a new start: asked who is
         // watching, or not.
         "ask-demo" | "reopen-demo" => {
@@ -125,6 +125,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                     shows().into_iter().chain(films.iter().rev().cloned()).filter(|i| i.has_backdrop()).take(crate::FEATURED).collect(),
                 ),
                 shelf("Continue watching", crate::ShelfKind::NextUp, vec![resumed.clone(), eps[1].clone(), eps[3].clone()]),
+                shelf("Favorites", crate::ShelfKind::Favorites, films.iter().chain(shows().iter()).filter(|i| i.favorite()).cloned().collect()),
             ];
             (j.home.loaded, j.home.loading) = (true, false);
             // Continue watching's pictures (16:9): an episode's still, a
@@ -137,16 +138,35 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 };
                 j.posters.insert(key, Some(still_at(w, h, n)));
             }
+            // Favorites' backdrops too.
+            for (n, i) in j.home.rows[2].items.iter().filter(|i| i.has_backdrop()).enumerate() {
+                j.posters.insert(format!("{}#backdrop@{w}x{h}", i.id), Some(still_at(w, h, n + 3)));
+            }
             // The featured title's backdrop, as if it had loaded.
             j.backdrop_shown = Some(backdrop());
         }
-        // What a search for "e" found, films and shows together.
+        // What a search for "e" found: films, shows, episodes, people and a
+        // collection, each in its row.
         "search-demo" => {
-            let found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            let mut found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            found.extend(episodes("Severance").into_iter().take(5));
+            for (n, name) in ["Emily Blunt", "Eva Green", "Ewan McGregor", "Elizabeth Olsen"].iter().enumerate() {
+                found.push(item(serde_json::json!({"Id": format!("a{n:03}"), "Name": name, "Type": "Person", "ImageTags": {"Primary": "t"}})));
+            }
+            found.push(item(serde_json::json!({"Id": "c001", "Name": "The Dune Collection", "Type": "BoxSet", "ImageTags": {"Primary": "t"}})));
             j.query = "e".into();
             j.searches += 1;
             let i = j.nav.search();
-            j.libraries[i] = library(found);
+            j.libraries[i] = library(crate::results::arrange(found));
+            // Their pictures, as the server would send them.
+            let (w, h) = crate::CARD;
+            for (n, it) in j.libraries[i].items.clone().iter().enumerate() {
+                if it.kind == crate::api::Kind::Episode {
+                    j.posters.insert(format!("{}@{w}x{h}", it.id), Some(still_at(w, h, n)));
+                } else {
+                    j.posters.insert(it.id.clone(), Some(poster(n)));
+                }
+            }
         }
         // A collection's page, its films loaded.
         "saga-demo" => {
@@ -165,6 +185,13 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             }
             pictures(j);
         }
+        // The page in front (a film, an episode or a show) has its details:
+        // genres, who made it, a 4K HDR file with DTS-HD MA audio.
+        "film-demo" => {
+            let Some(p) = j.pages.last_mut() else { return true };
+            p.set_details(details());
+            pictures(j);
+        }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
             let show = j.pages.first().map(|p| p.item.name.clone()).unwrap_or_default();
@@ -172,6 +199,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             p.loading = false;
             p.children = match p.item.kind {
                 crate::api::Kind::Series => seasons(&p.item.id),
+                // A person's: their films, as the server would list them.
+                crate::api::Kind::Person => films().into_iter().rev().take(6).collect(),
                 _ => episodes(&show),
             };
             // The show is picked up where it was left: S2 · E2, halfway.
@@ -198,6 +227,38 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
     true
 }
 
+/// The made-up genres: each title has one, by its number.
+pub fn genres() -> Vec<crate::filter::Genre> {
+    [("0a01", "Comedy"), ("0a02", "Drama"), ("0a03", "Science Fiction")]
+        .iter()
+        .map(|(id, name)| crate::filter::Genre { id: (*id).into(), name: (*name).into() })
+        .collect()
+}
+
+/// What the made-up server answers for the library in front, as the
+/// real one would: the titles that pass its filter.
+pub fn serve(j: &mut Jellyfin) {
+    let Some(v) = j.library_view().cloned() else { return };
+    let all = match v.id.as_str() {
+        "v1" => films(),
+        "v2" => shows(),
+        _ => return,
+    };
+    let f = j.filter();
+    let passes = |i: &Item| {
+        let n: usize = i.id[1..].parse().unwrap_or(0);
+        !(f.unwatched && i.played())
+            && !(f.favorites && !i.favorite())
+            // Every third film is in 4K.
+            && !(f.uhd && !n.is_multiple_of(3))
+            && f.genre.as_ref().is_none_or(|g| genres().get(n % 3).is_some_and(|x| x.id == g.id))
+            && f.decade.is_none_or(|d| i.production_year.is_some_and(|y| y / 10 * 10 == u32::from(d)))
+    };
+    let items: Vec<Item> = all.into_iter().filter(passes).collect();
+    let section = j.nav.section;
+    j.libraries[section] = library(items);
+}
+
 fn server() -> Server {
     Server { id: String::new(), url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
 }
@@ -207,7 +268,7 @@ fn user(name: &str, has_password: bool) -> PublicUser {
 }
 
 fn library(items: Vec<Item>) -> Library {
-    Library { next: Some(items.len()), total: items.len(), items, loading: false, error: None, want: None }
+    Library { next: Some(items.len()), total: items.len(), found: Some(items.len()), items, loading: false, error: None, want: None }
 }
 
 /// An item as the server would send it.
@@ -249,6 +310,7 @@ fn films() -> Vec<Item> {
                 "UserData": {
                     "PlaybackPositionTicks": if n == 1 { HOUR } else { 0 },
                     "Played": n == 2,
+                    "IsFavorite": matches!(n, 0 | 3 | 4 | 8),
                 },
             }))
         })
@@ -268,10 +330,38 @@ fn shows() -> Vec<Item> {
                 "Overview": "A show from the made-up server.",
                 "ImageTags": {"Primary": "t"},
                 "BackdropImageTags": ["b"],
-                "UserData": {"UnplayedItemCount": n * 3},
+                "UserData": {"UnplayedItemCount": n * 3, "IsFavorite": n == 1},
             }))
         })
         .collect()
+}
+
+/// What the server says of a film: a 4K HDR10 file in Matroska, with
+/// DTS-HD MA audio the box can't decode.
+fn details() -> crate::api::Details {
+    serde_json::from_value(serde_json::json!({
+        "Genres": ["Science Fiction", "Drama", "Adventure"],
+        "CommunityRating": 7.84,
+        "CriticRating": 83,
+        "People": [
+            {"Id": "a001", "Name": "Timothée Chalamet", "Type": "Actor", "Role": "Paul Atreides", "PrimaryImageTag": "p"},
+            {"Id": "a002", "Name": "Zendaya", "Type": "Actor", "Role": "Chani", "PrimaryImageTag": "p"},
+            {"Id": "a003", "Name": "Rebecca Ferguson", "Type": "Actor", "Role": "Lady Jessica", "PrimaryImageTag": "p"},
+            {"Id": "a004", "Name": "Oscar Isaac", "Type": "Actor", "Role": "Duke Leto Atreides"},
+            {"Id": "a005", "Name": "Josh Brolin", "Type": "Actor", "Role": "Gurney Halleck", "PrimaryImageTag": "p"},
+            {"Id": "a006", "Name": "Denis Villeneuve", "Type": "Director", "PrimaryImageTag": "p"},
+            {"Id": "a007", "Name": "Jon Spaihts", "Type": "Writer"},
+        ],
+        "MediaSources": [{"Container": "matroska,webm"}],
+        "MediaStreams": [
+            {"Index": 0, "Type": "Video", "Codec": "hevc", "Profile": "Main 10", "IsDefault": true, "Width": 3840, "Height": 2160, "VideoRange": "HDR", "VideoRangeType": "HDR10"},
+            {"Index": 1, "Type": "Audio", "Codec": "dts", "Profile": "DTS-HD MA", "IsDefault": true, "Language": "eng", "Channels": 8},
+            {"Index": 2, "Type": "Audio", "Codec": "ac3", "Language": "fre", "Channels": 6},
+            {"Index": 3, "Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
+            {"Index": 4, "Type": "Subtitle", "Codec": "subrip", "Language": "fre"},
+        ],
+    }))
+    .expect("made-up details")
 }
 
 fn seasons(series: &str) -> Vec<Item> {
@@ -301,6 +391,8 @@ fn episodes(series: &str) -> Vec<Item> {
                 "ParentIndexNumber": 2,
                 "ImageTags": {"Primary": "t"},
                 "RunTimeTicks": HOUR / 2,
+                "PremiereDate": format!("2023-0{}-1{}T00:00:00.0000000Z", 1 + n / 4, n),
+                "Overview": format!("In episode {n}, the caravan reaches another outpost and the crew must decide whom to trust."),
                 "UserData": {"Played": n == 1, "PlaybackPositionTicks": if n == 2 { HOUR / 6 } else { 0 }},
             }))
         })

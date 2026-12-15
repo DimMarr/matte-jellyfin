@@ -4,6 +4,7 @@
 //! go into URLs), missing fields. Calls block: the app makes them on
 //! worker threads.
 
+use crate::filter::{Filter, Genre};
 use matte_http::{Client, Error, Headers};
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +74,9 @@ pub enum Kind {
     Series,
     Season,
     Episode,
+    /// Someone of a title's cast or crew: its id names their pictures and,
+    /// as `personIds`, their titles.
+    Person,
     /// A collection of films.
     BoxSet,
     #[default]
@@ -94,6 +98,8 @@ pub struct Item {
     #[serde(deserialize_with = "or_default")]
     pub overview: String,
     pub production_year: Option<u32>,
+    /// When it first aired or came out (ISO 8601; `fields=PremiereDate`).
+    pub premiere_date: Option<String>,
     pub official_rating: Option<String>,
     pub run_time_ticks: Option<u64>,
     /// Season or episode number.
@@ -113,6 +119,10 @@ pub struct Item {
     /// Asked for only where shown (`fields=Genres`).
     #[serde(deserialize_with = "or_default")]
     pub genres: Vec<String>,
+    /// A person's: what they did in the title ("Mark S."), as a card says.
+    /// Never sent by the server: made from a `Person`.
+    #[serde(skip)]
+    pub role: String,
     /// A show's seasons (`fields=ChildCount`).
     pub child_count: Option<u32>,
     #[serde(deserialize_with = "or_default")]
@@ -147,6 +157,9 @@ struct UserData {
     unplayed_item_count: Option<u32>,
     /// A show's or season's: how much of it was seen.
     played_percentage: Option<f64>,
+    is_favorite: bool,
+    /// When it was last played (ISO 8601, UTC).
+    last_played_date: Option<String>,
 }
 
 /// What the player's About and Chapters show of an item, beyond what
@@ -158,13 +171,71 @@ pub struct Details {
     pub genres: Vec<String>,
     /// Out of 10.
     pub community_rating: Option<f32>,
+    /// Out of 100 (the critics' score).
+    pub critic_rating: Option<f32>,
     #[serde(deserialize_with = "or_default")]
     pub people: Vec<Person>,
+    /// The files it is in, usually one.
+    #[serde(deserialize_with = "or_default")]
+    pub media_sources: Vec<MediaSource>,
     #[serde(deserialize_with = "or_default")]
     pub chapters: Vec<ChapterInfo>,
     /// The file's video, audio and subtitle streams.
     #[serde(deserialize_with = "or_default")]
     pub media_streams: Vec<MediaStream>,
+}
+
+/// A file of an item, as far as the page needs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaSource {
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    /// FFmpeg's names for it, commas between: "mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm".
+    #[serde(deserialize_with = "or_default")]
+    pub container: String,
+    /// What `PlaybackInfo` says: the file can be played as it is, with the
+    /// device profile it was given.
+    pub supports_direct_play: bool,
+    /// Where the server's own conversion of it is (one Matroska stream), a path on the
+    /// server: never followed as it is, see `Api::transcoding_url`.
+    #[serde(deserialize_with = "or_default")]
+    pub transcoding_url: String,
+    /// Only in `PlaybackInfo`'s answer: the streams as they will be
+    /// delivered (a subtitle's `delivery_url`).
+    #[serde(deserialize_with = "or_default")]
+    pub media_streams: Vec<MediaStream>,
+}
+
+/// The server's answer to `Api::playback_info`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct PlaybackInfo {
+    #[serde(deserialize_with = "or_default")]
+    pub media_sources: Vec<MediaSource>,
+    /// Names the playback to the server (and to its transcoder).
+    #[serde(deserialize_with = "or_default")]
+    pub play_session_id: String,
+}
+
+/// How a title reaches the player, as the server is told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Method {
+    /// The file itself, as it is.
+    #[default]
+    DirectPlay,
+    /// What the server converts of it.
+    Transcode,
+}
+
+impl Method {
+    /// Jellyfin's `PlayMethod`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Method::DirectPlay => "DirectPlay",
+            Method::Transcode => "Transcode",
+        }
+    }
 }
 
 /// One stream of an item's file, as the server describes it.
@@ -196,6 +267,27 @@ pub struct MediaStream {
     /// Given by whoever made it ("SDH").
     #[serde(deserialize_with = "or_default")]
     pub title: String,
+    /// A picture's size in pixels.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Audio channels: 2, 6 (5.1), 8 (7.1).
+    pub channels: Option<u32>,
+    /// "SDR" or "HDR".
+    #[serde(deserialize_with = "or_default")]
+    pub video_range: String,
+    /// "SDR", "HDR10", "HLG", "DOVI", "DOVIWithHDR10"...
+    #[serde(deserialize_with = "or_default")]
+    pub video_range_type: String,
+    /// "None", "DolbyAtmos", "DTSX".
+    #[serde(deserialize_with = "or_default")]
+    pub audio_spatial_format: String,
+    /// In `PlaybackInfo`'s answer: "External" (a file of its own, at
+    /// `delivery_url`), "Embed", "Encode" (burnt into the picture)...
+    #[serde(deserialize_with = "or_default")]
+    pub delivery_method: String,
+    /// A path on the server, with `delivery_method` "External".
+    #[serde(deserialize_with = "or_default")]
+    pub delivery_url: String,
 }
 
 impl MediaStream {
@@ -217,7 +309,14 @@ impl MediaStream {
 #[serde(rename_all = "PascalCase", default)]
 pub struct Person {
     #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
     pub name: String,
+    /// The character an actor plays.
+    #[serde(deserialize_with = "or_default")]
+    pub role: String,
+    /// The version of their picture, if they have one.
+    pub primary_image_tag: Option<String>,
     /// "Director", "Actor", "Writer"...
     #[serde(rename = "Type", deserialize_with = "or_default")]
     pub kind: String,
@@ -237,12 +336,38 @@ impl ChapterInfo {
     }
 }
 
+/// "2024-03-12T00:00:00.0000000Z" as "12 Mar 2024"; None if it isn't a date.
+pub fn short_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let date = iso.get(..10)?;
+    let mut p = date.split('-');
+    let (y, m, d) = (p.next()?.parse::<u32>().ok()?, p.next()?.parse::<usize>().ok()?, p.next()?.parse::<u32>().ok()?);
+    // Jellyfin sends year 1 for "no date".
+    if y < 1900 || !(1..=31).contains(&d) || !(1..=12).contains(&m) {
+        return None;
+    }
+    Some(format!("{d} {} {y}", MONTHS[m - 1]))
+}
+
 /// `null` reads as the default: Jellyfin sends both null and nothing.
 fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 impl Item {
+    /// A person as a card: their picture is `/Items/{id}/Images/Primary`
+    /// like any item's. `role` is what a card says under the name.
+    pub fn person(p: &Person, role: &str) -> Item {
+        Item {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            kind: Kind::Person,
+            role: role.to_string(),
+            image_tags: ImageTags { primary: p.primary_image_tag.clone().filter(|t| !t.is_empty()), logo: None },
+            ..Default::default()
+        }
+    }
+
     pub fn has_poster(&self) -> bool {
         self.image_tags.primary.is_some()
     }
@@ -303,9 +428,27 @@ impl Item {
         self.played() || self.resume_ms() > 0 || self.user_data.played_percentage.is_some_and(|p| p > 0.0)
     }
 
+    pub fn favorite(&self) -> bool {
+        self.user_data.is_favorite
+    }
+
+    pub fn set_favorite(&mut self, on: bool) {
+        self.user_data.is_favorite = on;
+    }
+
+    /// When it was last played, in seconds since 1970.
+    pub fn last_played_s(&self) -> Option<u64> {
+        self.user_data.last_played_date.as_deref().and_then(crate::unsent::parse_date)
+    }
+
     /// Episodes not seen yet (series and seasons).
     pub fn unplayed(&self) -> Option<u32> {
         self.user_data.unplayed_item_count
+    }
+
+    /// Its premiere as people write it: "12 Mar 2024".
+    pub fn air_date(&self) -> Option<String> {
+        self.premiere_date.as_deref().and_then(short_date)
     }
 
     pub fn runtime_ms(&self) -> Option<u64> {
@@ -482,11 +625,13 @@ pub fn after(episodes: &[Item], id: &str) -> Option<Item> {
 }
 
 /// The signed-in user, as `Api::account` has them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Account {
     pub image_tag: Option<String>,
     /// An administrator, or allowed to change their own settings.
     pub may_change_picture: bool,
+    /// Their audio and subtitle settings.
+    pub tracks: crate::tracks::Prefs,
 }
 
 /// Where user `id`'s picture is sent or removed: Jellyfin 10.9's route,
@@ -518,7 +663,31 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-fn is_id(s: &str) -> bool {
+/// The library grid's request: its titles from the `start`th, sorted and
+/// filtered.
+fn library_path(user: &str, view: &View, start: usize, limit: usize, sort: crate::sort::Sort, filter: &Filter) -> String {
+    format!(
+        "/Items?userId={user}&parentId={}&includeItemTypes={}&recursive=true&{}{}\
+         &startIndex={start}&limit={limit}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
+        view.id,
+        view.kind.types(),
+        sort.query(),
+        filter.query()
+    )
+}
+
+/// The request counting the titles before a letter of the rail, among
+/// those that pass the filter.
+fn letter_path(user: &str, view: &View, before: &str, filter: &Filter) -> String {
+    format!(
+        "/Items?userId={user}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{before}{}&limit=0",
+        view.id,
+        view.kind.types(),
+        filter.query()
+    )
+}
+
+pub(crate) fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
@@ -589,7 +758,7 @@ impl Api {
         self.http.post(&format!("{}{path}", self.url), &self.headers(), &body.to_string(), MAX_JSON)
     }
 
-    fn user_id(&self) -> &str {
+    pub fn user_id(&self) -> &str {
         self.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default()
     }
 
@@ -735,35 +904,63 @@ impl Api {
     /// The films or shows of a library, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
     // would put the collection.
-    pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&{}\
-             &startIndex={start}&limit={limit}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
+    pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort, filter: &Filter) -> Result<Items, Error> {
+        self.items(&library_path(self.user_id(), view, start, limit, sort, filter))
+    }
+
+    /// The genres of a library's titles, by name.
+    pub fn genres(&self, view: &View) -> Result<Vec<Genre>, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        #[derive(Default)]
+        struct Entry {
+            id: String,
+            #[serde(deserialize_with = "or_default")]
+            name: String,
+        }
+        let a: Answer = self.get(&format!(
+            "/Genres?userId={}&parentId={}&includeItemTypes={}&sortBy=SortName&sortOrder=Ascending&limit={MAX_CHILDREN}",
             self.user_id(),
             view.id,
-            view.kind.types(),
-            sort.query()
-        ))
+            view.kind.types()
+        ))?;
+        Ok(a.items.into_iter().filter(|e| is_id(&e.id) && !e.name.is_empty()).map(|e| Genre { id: e.id, name: e.name }).collect())
     }
 
     /// How many titles of a library sorted by name come before letter `i`
     /// of the rail (`sort::LETTERS`): where it starts in the grid.
-    pub fn letter_index(&self, view: &View, i: usize, descending: bool) -> Result<usize, Error> {
-        let Some(filter) = crate::sort::before(i, descending) else { return Ok(0) };
-        Ok(self
-            .items(&format!(
-                "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{filter}&limit=0",
-                self.user_id(),
-                view.id,
-                view.kind.types(),
-            ))?
-            .total)
+    pub fn letter_index(&self, view: &View, i: usize, descending: bool, filter: &Filter) -> Result<usize, Error> {
+        let Some(before) = crate::sort::before(i, descending) else { return Ok(0) };
+        Ok(self.items(&letter_path(self.user_id(), view, &before, filter))?.total)
     }
 
     /// Films and episodes left in the middle, last watched first.
     pub fn resume(&self, limit: usize) -> Result<Items, Error> {
         self.items(&format!(
             "/UserItems/Resume?userId={}&mediaTypes=Video&limit={limit}&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
+    /// Films left in the middle, last watched first.
+    pub fn resume_films(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/UserItems/Resume?userId={}&includeItemTypes=Movie&limit={limit}&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
+    /// The episodes last played, most recent first: when each show was
+    /// last watched.
+    pub fn played_episodes(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes=Episode&recursive=true&isPlayed=true&sortBy=DatePlayed&sortOrder=Descending&limit={limit}&enableImageTypes=Primary&imageTypeLimit=0",
             self.user_id()
         ))
     }
@@ -787,14 +984,36 @@ impl Api {
         ))
     }
 
-    /// Films and shows whose name has `term` in it, best match first.
-    pub fn search(&self, term: &str, start: usize) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Items?userId={}&searchTerm={}&includeItemTypes=Movie,Series&recursive=true\
-             &startIndex={start}&limit={PAGE}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
-            self.user_id(),
-            encoded(term)
-        ))
+    /// What has `term` in its name, as rows' worth: up to `PER_KIND` films,
+    /// shows, episodes and collections (one `/Items` request each, so a
+    /// kind with many matches doesn't crowd out the others), and people
+    /// (`/Persons`), in the order of the rows. Kinds that failed are left
+    /// out unless none answered.
+    pub fn search(&self, term: &str) -> Result<Items, Error> {
+        let limit = crate::results::PER_KIND;
+        let user = self.user_id();
+        let term = encoded(term);
+        let mut found = Vec::new();
+        let mut failed = None;
+        let mut asked = Vec::new();
+        for kind in ["Movie", "Series", "Episode", "BoxSet"] {
+            asked.push(self.items(&format!(
+                "/Items?userId={user}&searchTerm={term}&includeItemTypes={kind}&recursive=true&limit={limit}\
+                 &enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,PremiereDate"
+            )));
+        }
+        asked.push(self.items(&format!("/Persons?userId={user}&searchTerm={term}&limit={limit}&enableImageTypes=Primary&imageTypeLimit=1")));
+        for r in asked {
+            match r {
+                Ok(l) => found.extend(l.items),
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if let (Some(e), true) = (failed, found.is_empty()) {
+            return Err(e);
+        }
+        let items = crate::results::arrange(found);
+        Ok(Items { received: items.len(), total: items.len(), items })
     }
 
     /// The next episode of each show being watched (Jellyfin's Next up):
@@ -855,12 +1074,31 @@ impl Api {
         self.post(&format!("/UserItems/{id}/UserData?userId={}", self.user_id()), &body).map(|_| ())
     }
 
+    /// Add `id` to the user's favorites, or take it off.
+    pub fn set_favorite(&self, id: &str, on: bool) -> Result<(), Error> {
+        let url = format!("{}/UserFavoriteItems/{id}?userId={}", self.url, self.user_id());
+        if on {
+            self.http.post(&url, &self.headers(), "{}", MAX_JSON).map(|_| ())
+        } else {
+            self.http.delete(&url, &self.headers(), MAX_JSON).map(|_| ())
+        }
+    }
+
+    /// The films and shows the user marked as favorites, by name.
+    pub fn favorites(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes=Movie,Series&recursive=true&isFavorite=true&sortBy=SortName&sortOrder=Ascending\
+             &limit={limit}&collapseBoxSetItems=false&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
         self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }
 
     pub fn episodes(&self, series: &str, season: &str) -> Result<Items, Error> {
-        self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
+        self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview,PremiereDate&enableImageTypes=Primary,Thumb&imageTypeLimit=1&limit={MAX_CHILDREN}", self.user_id()))
     }
 
     /// The episode after `episode` in its show, across seasons; None after
@@ -891,6 +1129,17 @@ impl Api {
         self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
     }
 
+    /// The films and shows of the server a person is in, newest first.
+    pub fn person_titles(&self, id: &str) -> Result<Items, Error> {
+        if !is_id(id) {
+            return Ok(Items::default());
+        }
+        self.items(&format!(
+            "/Items?userId={}&personIds={id}&recursive=true&includeItemTypes=Movie,Series&sortBy=PremiereDate,SortName&sortOrder=Descending&limit={MAX_CHILDREN}&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     /// The poster, cropped to fill `width` x `height`. `tag` names the
     /// picture's version: the server keeps its answer for it.
     pub fn poster(&self, id: &str, tag: Option<&str>, width: u32, height: u32) -> Result<Vec<u8>, Error> {
@@ -917,6 +1166,20 @@ impl Api {
             primary_image_tag: Option<String>,
             #[serde(default)]
             policy: Option<Policy>,
+            #[serde(default)]
+            configuration: Option<Configuration>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Configuration {
+            #[serde(default, deserialize_with = "or_default")]
+            audio_language_preference: String,
+            #[serde(default, deserialize_with = "or_default")]
+            subtitle_language_preference: String,
+            #[serde(default, deserialize_with = "or_default")]
+            subtitle_mode: String,
+            #[serde(default)]
+            play_default_audio_track: Option<bool>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -932,7 +1195,13 @@ impl Api {
         }
         let a: Answer = self.get(&format!("/Users/{id}"))?;
         let may_change_picture = a.policy.is_some_and(|p| p.is_administrator || p.enable_user_preference_access);
-        Ok(Account { image_tag: a.primary_image_tag.filter(|t| !t.is_empty()), may_change_picture })
+        let tracks = a.configuration.map_or_else(Default::default, |c| crate::tracks::Prefs {
+            audio_language: c.audio_language_preference,
+            subtitle_language: c.subtitle_language_preference,
+            mode: crate::tracks::Mode::parse(&c.subtitle_mode),
+            play_default_audio: c.play_default_audio_track.unwrap_or(true),
+        });
+        Ok(Account { image_tag: a.primary_image_tag.filter(|t| !t.is_empty()), may_change_picture, tracks })
     }
 
     /// The signed-in user's picture is now `png`.
@@ -979,7 +1248,74 @@ impl Api {
         format!("{}/Videos/{id}/stream?static=true&mediaSourceId={id}", self.url)
     }
 
-    pub fn report(&self, what: Report, id: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
+    /// What the server says of how it would play `id` for a box with
+    /// `profile` (`decode::device_profile`): as it is, or converted, and at
+    /// which URL. `audio` and `subtitle` are the streams (Jellyfin's index)
+    /// the viewer wants, so that it converts what they need, not the first.
+    /// `start_ms`: where a conversion starts (it can't be sought into).
+    pub fn playback_info(
+        &self,
+        id: &str,
+        profile: &serde_json::Value,
+        start_ms: u64,
+        audio: Option<i64>,
+        subtitle: Option<i64>,
+    ) -> Result<PlaybackInfo, Error> {
+        if !is_id(id) {
+            return Err(Error::Network("not an item id".into()));
+        }
+        let mut body = serde_json::json!({
+            "UserId": self.user_id(),
+            "MediaSourceId": id,
+            "DeviceProfile": profile,
+            "MaxStreamingBitrate": profile["MaxStreamingBitrate"],
+            "EnableDirectPlay": true,
+            "EnableDirectStream": true,
+            "EnableTranscoding": true,
+            "AllowVideoStreamCopy": true,
+            "AllowAudioStreamCopy": true,
+            "AutoOpenLiveStream": false,
+        });
+        if start_ms > 0 {
+            body["StartTimeTicks"] = start_ms.saturating_mul(TICKS_PER_MS).into();
+        }
+        if let Some(i) = audio {
+            body["AudioStreamIndex"] = i.into();
+        }
+        if let Some(i) = subtitle {
+            body["SubtitleStreamIndex"] = i.into();
+        }
+        parse(&self.post(&format!("/Items/{id}/PlaybackInfo?userId={}", self.user_id()), &body)?)
+    }
+
+    /// A path the server gave (`TranscodingUrl`, a subtitle's
+    /// `DeliveryUrl`) as a URL of this server, else None. Only a path on
+    /// the server is taken: one naming another host (or a scheme) is never
+    /// followed, whatever the server said, and the token it may carry
+    /// (`api_key`) is dropped, as the URL is logged: it goes in the headers.
+    pub fn server_url(&self, path: &str) -> Option<String> {
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let plain = |b: u8| b > b' ' && b != 0x7f && b != b'\\' && b != b'#';
+        let relative = path.starts_with('/') && !path.starts_with("//") && path.bytes().all(plain) && query.bytes().all(plain);
+        if !relative || path.contains("://") || path.split('/').any(|s| s == ".." || s.eq_ignore_ascii_case("%2e%2e")) {
+            return None;
+        }
+        let kept: Vec<&str> = query
+            .split('&')
+            .filter(|kv| !kv.is_empty() && !kv.split('=').next().is_some_and(|k| k.eq_ignore_ascii_case("api_key") || k.eq_ignore_ascii_case("apikey")))
+            .collect();
+        let query = if kept.is_empty() { String::new() } else { format!("?{}", kept.join("&")) };
+        Some(format!("{}{path}{query}", self.url))
+    }
+
+    /// Stop the server's conversion of what `play_session` plays, which it
+    /// would otherwise keep until it times out.
+    pub fn stop_encoding(&self, play_session: &str) -> Result<(), Error> {
+        let url = format!("{}/Videos/ActiveEncodings?deviceId={}&playSessionId={}", self.url, encoded(&self.device_id), encoded(play_session));
+        self.http.delete(&url, &self.headers(), MAX_JSON).map(|_| ())
+    }
+
+    pub fn report(&self, what: Report, id: &str, play_session: &str, method: Method, position_ms: u64, paused: bool) -> Result<(), Error> {
         let path = match what {
             Report::Started => "/Sessions/Playing",
             Report::Progress => "/Sessions/Playing/Progress",
@@ -992,7 +1328,7 @@ impl Api {
             "PositionTicks": position_ms.saturating_mul(TICKS_PER_MS),
             "IsPaused": paused,
             "CanSeek": true,
-            "PlayMethod": "DirectPlay",
+            "PlayMethod": method.name(),
         });
         self.post(path, &body).map(|_| ())
     }
@@ -1141,6 +1477,19 @@ mod tests {
     }
 
     #[test]
+    fn the_users_audio_and_subtitle_settings_are_read() {
+        let json =
+            r#"{"Configuration":{"AudioLanguagePreference":"eng","SubtitleLanguagePreference":"fre","SubtitleMode":"Smart","PlayDefaultAudioTrack":false}}"#;
+        let t = server(200, json).0.account().unwrap().tracks;
+        assert_eq!((t.audio_language.as_str(), t.subtitle_language.as_str()), ("eng", "fre"));
+        assert_eq!((t.mode, t.play_default_audio), (crate::tracks::Mode::Smart, false));
+        // Not said (null language, no setting): Jellyfin's defaults.
+        let t = server(200, r#"{"Configuration":{"AudioLanguagePreference":null,"SubtitleMode":"Default"}}"#).0.account().unwrap().tracks;
+        assert_eq!(t, crate::tracks::Prefs::default());
+        assert_eq!(server(200, "{}").0.account().unwrap().tracks, crate::tracks::Prefs::default());
+    }
+
+    #[test]
     fn who_may_change_their_picture() {
         let policy = |p: &'static str| server(200, p).0.account().unwrap().may_change_picture;
         assert!(policy(r#"{"Policy":{"IsAdministrator":true,"EnableUserPreferenceAccess":false}}"#));
@@ -1148,7 +1497,7 @@ mod tests {
         assert!(!policy(r#"{"Policy":{"IsAdministrator":false,"EnableUserPreferenceAccess":false}}"#));
         assert!(!policy(r#"{"Name":"Ana"}"#), "not said: not offered");
         let (api, rx) = server(200, r#"{"PrimaryImageTag":"t2","Policy":{}}"#);
-        assert_eq!(api.account().unwrap(), Account { image_tag: Some("t2".into()), may_change_picture: false });
+        assert_eq!(api.account().unwrap(), Account { image_tag: Some("t2".into()), may_change_picture: false, ..Default::default() });
         assert!(rx.recv().unwrap().0.starts_with("GET /Users/ab12 "));
     }
 
@@ -1167,6 +1516,41 @@ mod tests {
     }
 
     #[test]
+    fn a_filtered_library_asks_the_server_for_those_titles() {
+        let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
+        let f = Filter { unwatched: true, decade: Some(2010), ..Default::default() };
+        let path = library_path("ab12", &films, 0, 100, Default::default(), &f);
+        assert!(path.contains("&sortBy=SortName&sortOrder=Ascending&isPlayed=false&years=2010,2011,"), "{path}");
+        assert!(!path.contains("isFavorite"), "{path}");
+        // The letter rail counts among the same titles.
+        let path = letter_path("ab12", &films, "nameLessThan=S", &Filter { favorites: true, ..Default::default() });
+        assert!(path.ends_with("&collapseBoxSetItems=false&nameLessThan=S&isFavorite=true&limit=0"), "{path}");
+    }
+
+    #[test]
+    fn favorites_are_added_with_a_post_and_removed_with_a_delete() {
+        let (api, rx) = server(200, "");
+        api.set_favorite("00ff", true).unwrap();
+        assert_eq!(rx.recv().unwrap().0, "POST /UserFavoriteItems/00ff?userId=ab12 HTTP/1.1");
+        api.set_favorite("00ff", false).unwrap();
+        assert_eq!(rx.recv().unwrap().0, "DELETE /UserFavoriteItems/00ff?userId=ab12 HTTP/1.1");
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"00ff","Name":"Film","Type":"Movie","UserData":{"IsFavorite":true}}],"TotalRecordCount":1}"#);
+        let got = api.favorites(24).unwrap();
+        assert!(got.items[0].favorite());
+        let (line, ..) = rx.recv().unwrap();
+        assert!(line.contains("isFavorite=true") && line.contains("includeItemTypes=Movie,Series"), "{line}");
+    }
+
+    #[test]
+    fn the_genres_of_a_library_are_listed_without_bad_ids() {
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"0a","Name":"Comedy"},{"Id":"../x","Name":"Evil"},{"Id":"0b","Name":null}]}"#);
+        let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
+        assert_eq!(api.genres(&films).unwrap(), vec![Genre { id: "0a".into(), name: "Comedy".into() }]);
+        let (line, ..) = rx.recv().unwrap();
+        assert!(line.starts_with("GET /Genres?userId=ab12&parentId=f1&includeItemTypes=Movie&"), "{line}");
+    }
+
+    #[test]
     fn items_survive_missing_and_null_fields_and_bad_ids() {
         let (api, rx) = server(
             200,
@@ -1179,7 +1563,7 @@ mod tests {
                "TotalRecordCount":7}"#,
         );
         let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
-        let got = api.library(&films, 100, PAGE, Default::default()).unwrap();
+        let got = api.library(&films, 100, PAGE, Default::default(), &Default::default()).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
@@ -1199,9 +1583,15 @@ mod tests {
     #[test]
     fn what_is_searched_stays_in_its_parameter() {
         let (api, rx) = server(200, r#"{"Items":[{"Id":"01","Type":"Series"}],"TotalRecordCount":1}"#);
-        assert_eq!(api.search("é a&b=c#/ +%", 0).unwrap().items.len(), 1);
-        let line = rx.recv().unwrap().0;
-        assert!(line.contains("&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&includeItemTypes=Movie,Series&"), "{line}");
+        // The server's one answer comes five times (four kinds, people): once.
+        assert_eq!(api.search("é a&b=c#/ +%").unwrap().items.len(), 1);
+        let lines: Vec<String> = (0..5).map(|_| rx.recv().unwrap().0).collect();
+        let term = "&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&";
+        assert!(lines[0].contains(&format!("/Items?userId=ab12{term}includeItemTypes=Movie&")), "{}", lines[0]);
+        assert!(
+            lines[1].contains("includeItemTypes=Series&") && lines[2].contains("includeItemTypes=Episode&") && lines[3].contains("includeItemTypes=BoxSet&")
+        );
+        assert!(lines[4].starts_with("GET /Persons?userId=ab12") && lines[4].contains(term), "{}", lines[4]);
     }
 
     #[test]
@@ -1226,14 +1616,84 @@ mod tests {
     }
 
     #[test]
+    fn dates_are_short() {
+        assert_eq!(short_date("2024-03-12T00:00:00.0000000Z").as_deref(), Some("12 Mar 2024"));
+        assert_eq!(short_date("1999-12-01").as_deref(), Some("1 Dec 1999"));
+        assert_eq!(short_date("0001-01-01T00:00:00Z"), None);
+        assert_eq!(short_date("2024-13-01"), None);
+        assert_eq!(short_date("soon"), None);
+        let i: Item = serde_json::from_str(r#"{"Id":"a","PremiereDate":"2021-07-04T00:00:00Z"}"#).unwrap();
+        assert_eq!(i.air_date().as_deref(), Some("4 Jul 2021"));
+    }
+
+    #[test]
     fn progress_reports() {
         let (api, rx) = server(204, "");
-        api.report(Report::Progress, "00ff", "ps", 1500, true).unwrap();
+        api.report(Report::Progress, "00ff", "ps", Method::Transcode, 1500, true).unwrap();
         let (line, _, body) = rx.recv().unwrap();
         assert!(line.starts_with("POST /Sessions/Playing/Progress "));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["PositionTicks"], 15_000_000u64);
         assert_eq!((&v["IsPaused"], &v["ItemId"]), (&true.into(), &"00ff".into()));
+    }
+
+    #[test]
+    fn progress_says_how_the_title_is_played() {
+        let (api, rx) = server(204, "");
+        for (m, name) in [(Method::DirectPlay, "DirectPlay"), (Method::Transcode, "Transcode")] {
+            api.report(Report::Started, "00ff", "ps", m, 0, false).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&rx.recv().unwrap().2).unwrap();
+            assert_eq!(v["PlayMethod"], name);
+        }
+    }
+
+    #[test]
+    fn playback_info_asks_with_the_box_profile_and_reads_both_answers() {
+        let direct = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","Container":"mkv","SupportsDirectPlay":true,"TranscodingUrl":null}]}"#;
+        let (api, rx) = server(200, direct);
+        let i = api.playback_info("00ff", &crate::decode::device_profile(), 0, Some(2), None).unwrap();
+        let (line, _, body) = rx.recv().unwrap();
+        assert!(line.starts_with("POST /Items/00ff/PlaybackInfo?userId=ab12 "), "{line}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&v["AudioStreamIndex"], v.get("SubtitleStreamIndex")), (&2.into(), None));
+        assert_eq!(v["DeviceProfile"]["TranscodingProfiles"][0]["Protocol"], "http");
+        assert_eq!((i.play_session_id.as_str(), i.media_sources[0].supports_direct_play), ("ps1", true));
+        assert!(i.media_sources[0].transcoding_url.is_empty());
+        let converted = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
+            "TranscodingUrl":"/videos/00ff/stream.mkv?PlaySessionId=ps2&api_key=secret",
+            "MediaStreams":[{"Type":"Subtitle","Index":3,"DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt"}]}]}"#;
+        let i = server(200, converted).0.playback_info("00ff", &crate::decode::device_profile(), 0, None, Some(3)).unwrap();
+        let s = &i.media_sources[0];
+        assert!(!s.supports_direct_play);
+        assert_eq!(s.media_streams[0].delivery_url, "/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt");
+        // An answer that makes no sense is an error: played as it is then.
+        assert!(server(200, "not json").0.playback_info("00ff", &serde_json::json!({}), 0, None, None).is_err());
+    }
+
+    #[test]
+    fn only_a_path_on_the_server_is_followed_and_without_its_token() {
+        let api = Api::new(Client::default(), "http://nas:8096/jf", "dev-1", None);
+        assert_eq!(
+            api.server_url("/videos/00ff/stream.mkv?DeviceId=d&api_key=secret&PlaySessionId=p&ApiKey=x").as_deref(),
+            Some("http://nas:8096/jf/videos/00ff/stream.mkv?DeviceId=d&PlaySessionId=p")
+        );
+        assert_eq!(api.server_url("/videos/a/stream.mkv?api_key=s").as_deref(), Some("http://nas:8096/jf/videos/a/stream.mkv"));
+        for bad in [
+            "",
+            "videos/a",
+            "http://evil.example/videos/a",
+            "//evil.example/a",
+            "/\\evil.example/a",
+            "https://evil.example/",
+            "/a/../../b",
+            "/a b",
+            "/a\r\nHost: x",
+            "/redirect/http://evil.example/",
+        ] {
+            assert_eq!(api.server_url(bad), None, "{bad:?}");
+        }
+        // A URL in a value of the query stays a value.
+        assert!(api.server_url("/videos/a/stream.mkv?next=http://x.example/").is_some());
     }
 
     fn episode(id: &str, season: u32, n: u32) -> Item {

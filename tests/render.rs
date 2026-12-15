@@ -8,6 +8,8 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 /// Leo's colour, from the palette of users without a picture.
 const LEO: [u8; 3] = [0x6A, 0x4B, 0xC4];
+/// A favorite's heart.
+const HEART: [u8; 3] = [0xFF, 0x7A, 0x7A];
 
 /// Run `script` and shoot the screen: the picture and what the app logged
 /// (what it asked the shell for).
@@ -197,6 +199,9 @@ fn search_is_after_the_libraries_and_finds_films_and_shows() {
     // What was found: the first result has the focus, under the bar.
     let (p, _) = render("found", "library-demo right right right down search-demo down");
     assert_eq!(pixel(&p, 84, 400), FOCUS, "the first result's ring");
+    // Rows per kind: down twice to Episodes, three along; the row scrolled up.
+    let (p, _) = render("found-episodes", "library-demo right right right down search-demo down down down right right right");
+    assert_eq!(pixel(&p, 863, 275), FOCUS, "an episode's still in its row");
 }
 
 #[test]
@@ -326,3 +331,78 @@ const PICTURE_RING: (u32, u32) = (166, 380);
 const REMOVE: (u32, u32) = (850, 812);
 /// The centre of the avatar at the top right.
 const HEADER_AVATAR: (u32, u32) = (1792, 78);
+
+#[test]
+fn a_film_page_warns_of_a_file_the_box_cannot_decode() {
+    // The demo film is 4K HDR10 with DTS-HD MA audio: the warning, in the
+    // warning colour, shows under Play; before its details, nothing.
+    const WARNING: [u8; 3] = [0xF2, 0xB6, 0x5A];
+    let warned = |p: &Path| {
+        let shot = image::open(p).unwrap().into_rgb8();
+        (526..552).any(|y| (100..560).any(|x| shot.get_pixel(x, y).0 == WARNING))
+    };
+    let (p, _) = render("film-warning", "library-demo right down ok film-demo");
+    assert!(warned(&p), "the warning under Play");
+    let (p, _) = render("film-no-details", "library-demo right down ok");
+    assert!(!warned(&p), "nothing before the details");
+}
+
+#[test]
+fn the_cast_opens_a_persons_titles() {
+    // Down from Play: the cast's first card; OK opens the person (their
+    // films loaded), whose first card is focused: no buttons on that page.
+    let (p, _) = render("person", "library-demo right down ok film-demo down ok page-demo");
+    assert_eq!(pixel(&p, 84, 800), FOCUS, "the first film's ring");
+    // Back goes to the film's page, the cast card it was opened from focused.
+    let (p, _) = render("person-back", "library-demo right down ok film-demo down ok page-demo back");
+    assert_eq!(pixel(&p, 84, 800), FOCUS, "the cast card is focused again");
+}
+
+#[test]
+fn favorites_are_a_row_on_home_and_a_heart_on_the_poster() {
+    // Down: Watch, Continue watching, then Favorites, the rows slid up.
+    let (p, _) = render("favorites-row", "library-demo home-demo down down down");
+    assert_eq!(pixel(&p, 80, 730), FOCUS, "the first favorite's ring");
+    // Films: Arrival is a favorite, Blade Runner 2049 isn't.
+    let (p, _) = render("favorite-heart", "library-demo right down");
+    assert_eq!(pixel(&p, 118, 274), HEART, "Arrival's heart");
+    assert_ne!(pixel(&p, 390, 274), HEART, "Blade Runner 2049 has none");
+}
+
+#[test]
+fn a_library_is_filtered_from_its_bar_and_the_filters_are_kept() {
+    // The bar's list: the six sorts, then Unwatched, Favorites.
+    let (_, _) = render("filter", "library-demo right down up ok down down down down down down down ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-filter");
+    let kept = std::fs::read_to_string(dir.join("local-storage/filters")).expect("the filters in LocalStorage");
+    assert!(kept.contains(r#""v1":{"unwatched":false,"favorites":true,"uhd":false,"genre":null,"decade":null}"#), "{kept}");
+    assert!(!dir.join("local-storage/sort").exists(), "the sorts are kept apart");
+    // Decade, 2020s: nothing in the made-up library is that recent.
+    let (_, _) = render("filter-decade", "library-demo right down up ok down down down down down down down down down down ok down ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-filter-decade");
+    let kept = std::fs::read_to_string(dir.join("local-storage/filters")).unwrap();
+    assert!(kept.contains(r#""decade":2020"#), "{kept}");
+}
+
+#[test]
+fn a_film_page_offers_its_audio_and_subtitles() {
+    // Right of Play: the button, then the two lists.
+    let (_, log) = render("tracks", "library-demo right down ok film-demo right ok down ok");
+    assert!(!log.contains("ERROR"), "{log}");
+}
+
+#[test]
+fn the_chosen_subtitles_start_with_the_film() {
+    let (_, log) = render("tracks-play", "library-demo right down ok film-demo right ok down ok down down ok back left ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains(r#""subtitle_stream":4"#), "{play}");
+    // The sound was left to the player: nothing asked.
+    assert!(!play.contains("audio_stream"), "{play}");
+}
+
+#[test]
+fn without_a_choice_the_play_request_names_no_track() {
+    let (_, log) = render("tracks-none", "library-demo right down ok ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(!play.contains("audio_stream") && !play.contains("subtitle_stream"), "{play}");
+}
