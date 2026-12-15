@@ -142,7 +142,7 @@ pub fn tracks(streams: &[MediaStream]) -> String {
 pub fn cast(people: &[Person]) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     for kind in [&["Actor", "GuestStar"][..], &["Director"], &["Writer"]] {
-        for p in people.iter().filter(|p| kind.contains(&p.kind.as_str()) && !p.name.is_empty() && !p.id.is_empty()) {
+        for p in people.iter().filter(|p| kind.contains(&p.kind.as_str()) && !p.name.is_empty() && crate::api::is_id(&p.id)) {
             if out.len() < CAST && !out.iter().any(|i| i.id == p.id) {
                 let role = if p.kind == "Actor" || p.kind == "GuestStar" { p.role.as_str() } else { p.kind.as_str() };
                 out.push(Item::person(p, role));
