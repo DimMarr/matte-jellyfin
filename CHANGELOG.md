@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 
 - A title's page says more: its rating, the community's score and the
@@ -53,6 +55,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Wi-Fi dropped at the end of a film), and told at the next start or the
   next report that goes through, unless the title was played since on
   another device.
+
+### Changed
+
+- "Play from the beginning" is now "Start over", so that a page's buttons
+  fit on the screen with Audio & subtitles and Favorite.
 
 ## [0.5.0] - 2026-12-15
 
@@ -296,7 +303,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.3...v0.4.4
