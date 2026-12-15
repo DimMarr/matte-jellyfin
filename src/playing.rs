@@ -3,10 +3,10 @@
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
 //!
-//! The sandbox's player (`org.matte.player.v1`) takes no subtitle files and
-//! no segments to skip yet: the server's aren't fetched.
+//! The sandbox's player (`org.matte.player.v1`) takes no segments to skip
+//! yet: the server's aren't fetched.
 
-use crate::api::{Api, Details, Item, Kind, MediaStream};
+use crate::api::{Api, Details, Item, Kind, MediaStream, Method, PlaybackInfo};
 use crate::system::player::{About, Chapter, Credit};
 use matte_storage::CacheStorage;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,8 @@ fn key(id: &str) -> String {
 /// What is fetched before playing.
 pub struct Fetched {
     pub details: Details,
+    /// How to play it: as it is, or as the server converts it.
+    pub plan: Plan,
     /// In the cache (`/cache`): the shell copies it when `Play` names it.
     pub poster: Option<PathBuf>,
 }
@@ -37,7 +39,54 @@ pub struct Fetched {
 pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage) -> Result<Fetched, matte_http::Error> {
     let details = api.details(&item.id)?;
     let poster = poster(api, item, cache);
-    Ok(Fetched { details, poster })
+    let plan = plan(api, &item.id, api.playback_info(&item.id, &crate::decode::device_profile(), None, None));
+    Ok(Fetched { details, plan, poster })
+}
+
+/// What the player is given to open a title, and what the server is told
+/// about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub url: String,
+    pub method: Method,
+    /// Names this playback to the server: its own when it converts.
+    pub session: String,
+}
+
+impl Plan {
+    /// The file as it is, which is what was done before the server was
+    /// asked (and what is done when it can't be).
+    pub fn direct(api: &Api, id: &str) -> Plan {
+        Plan { url: api.stream_url(id), method: Method::DirectPlay, session: crate::session::device_id() }
+    }
+}
+
+/// How to play `id` from what the server said of it for this box. The file
+/// as it is when the server agrees, else its conversion; and the file as it
+/// is when the server couldn't say, or sent something that isn't a path on
+/// itself: the player then refuses what it can't decode, as before.
+pub fn plan(api: &Api, id: &str, info: Result<PlaybackInfo, matte_http::Error>) -> Plan {
+    let info = match info {
+        Ok(i) => i,
+        Err(e) => {
+            log::info!("jellyfin: playing as it is, the server wasn't asked how: {e}");
+            return Plan::direct(api, id);
+        }
+    };
+    let source = info.media_sources.iter().find(|s| s.id == id).or_else(|| info.media_sources.first());
+    let session = Some(info.play_session_id.clone()).filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let direct = Plan { session: session.clone().unwrap_or_else(crate::session::device_id), ..Plan::direct(api, id) };
+    let Some(source) = source else { return direct };
+    if source.supports_direct_play || source.transcoding_url.is_empty() {
+        return direct;
+    }
+    match (api.server_url(&source.transcoding_url), session) {
+        (Some(url), Some(session)) => Plan { url, method: Method::Transcode, session },
+        _ => {
+            log::warn!("jellyfin: the server's conversion can't be used, playing as it is");
+            direct
+        }
+    }
 }
 
 /// The poster, kept in the app's cache: the system may take it away, and it
@@ -128,6 +177,44 @@ pub fn why_not_played(item: &Item, error: &str, streams: &[MediaStream]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn api() -> Api {
+        Api::new(matte_http::Client::default(), "http://nas:8096", "dev", None)
+    }
+
+    fn info(json: &str) -> Result<PlaybackInfo, matte_http::Error> {
+        Ok(serde_json::from_str(json).unwrap())
+    }
+
+    #[test]
+    fn a_file_the_server_sends_as_it_is_plays_as_it_is() {
+        let p = plan(&api(), "00ff", info(r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","SupportsDirectPlay":true}]}"#));
+        assert_eq!((p.method, p.session.as_str()), (Method::DirectPlay, "ps1"));
+        assert_eq!(p.url, "http://nas:8096/Videos/00ff/stream?static=true&mediaSourceId=00ff");
+    }
+
+    #[test]
+    fn a_file_the_box_cannot_play_is_the_servers_conversion_without_its_token() {
+        let json = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
+            "TranscodingUrl":"/videos/00ff/master.m3u8?MediaSourceId=00ff&api_key=secret&PlaySessionId=ps2"}]}"#;
+        let p = plan(&api(), "00ff", info(json));
+        assert_eq!((p.method, p.session.as_str()), (Method::Transcode, "ps2"));
+        assert_eq!(p.url, "http://nas:8096/videos/00ff/master.m3u8?MediaSourceId=00ff&PlaySessionId=ps2");
+    }
+
+    #[test]
+    fn what_cannot_be_used_plays_as_it_is() {
+        let other = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff","TranscodingUrl":"http://evil.example/master.m3u8"}]}"#;
+        let nothing = r#"{"PlaySessionId":"p","MediaSources":[{"Id":"00ff"}]}"#;
+        let no_session = r#"{"MediaSources":[{"Id":"00ff","TranscodingUrl":"/videos/00ff/master.m3u8"}]}"#;
+        for json in [other, nothing, no_session, r#"{}"#] {
+            let p = plan(&api(), "00ff", info(json));
+            assert_eq!(p.method, Method::DirectPlay, "{json}");
+            assert!(p.url.contains("static=true") && !p.session.is_empty());
+        }
+        let p = plan(&api(), "00ff", Err(matte_http::Error::Status(500)));
+        assert_eq!(p.method, Method::DirectPlay);
+    }
 
     #[test]
     fn why_a_title_did_not_play_names_the_stream_at_fault() {

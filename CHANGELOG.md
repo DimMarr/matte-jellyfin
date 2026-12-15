@@ -12,7 +12,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   critics', its genres and director, labels for the file (4K, HDR10,
   Dolby Vision, 5.1, Atmos) and the languages of its audio and subtitles.
 - A film or episode whose file has audio or video the box can't decode
-  says so under Play ("May not play on this box: DTS-HD MA audio").
+  says so under Play ("Plays with the sound converted by the server
+  (DTS-HD MA audio)").
+- Files the box can't decode are converted by the server instead of
+  refused: the app asks it (`PlaybackInfo`) how to play each title for this
+  box, and plays its HLS stream when the file can't go as it is. The video
+  is copied when the box takes it, so a DTS-HD or TrueHD sound alone is
+  converted. The server is told it is a transcode and is asked to stop
+  converting when playback ends. Needs transcoding allowed for the user
+  on the server.
 - The cast and crew of a film or an episode, as photos under its buttons;
   a show has a "Cast & crew" button. OK on a person opens their films and
   shows on the server.

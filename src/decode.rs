@@ -1,14 +1,16 @@
 //! What this box plays as it is, from what the server says of a file.
 //!
 //! The SDK doesn't say which codecs the box decodes, so the table is here,
-//! in one place: edit it as the box learns more. A file with a stream
-//! outside it may still play (the server may transcode it, decision to
-//! come), so the page only says "may not play".
+//! in one place: edit it as the box learns more. The same table is what the
+//! server is told (`device_profile`) to choose between sending the file as
+//! it is and converting it: a file with a stream outside it is played
+//! converted by the server, so the page says so.
 
 use crate::api::MediaStream;
 
 /// Containers (FFmpeg's names, as the server lists them) the player opens.
-const CONTAINERS: &[&str] = &["matroska", "webm", "mov", "mp4", "m4v", "avi", "mpegts", "ts", "m2ts", "mpeg", "mpg", "flv", "ogg", "ogv", "asf", "wmv", "3gp"];
+const CONTAINERS: &[&str] =
+    &["matroska", "mkv", "webm", "mov", "mp4", "m4v", "avi", "mpegts", "ts", "m2ts", "mpeg", "mpg", "flv", "ogg", "ogv", "asf", "wmv", "3gp"];
 
 /// Video codecs decoded, by GPU or in software.
 const VIDEO: &[&str] = &["h264", "hevc", "mpeg2video", "mpeg4", "mpeg1video", "vp8", "vp9", "av1", "vc1", "wmv3", "msmpeg4v3", "mjpeg"];
@@ -37,6 +39,57 @@ const AUDIO: &[&str] = &[
     "pcm_bluray",
     "pcm_dvd",
 ];
+
+/// Picture the server is allowed to send, in bits a second: a TV box on a
+/// home network, so as much as the file has.
+const MAX_BITRATE: u64 = 200_000_000;
+
+/// What the box is, for Jellyfin's `PlaybackInfo` (a "device profile"):
+/// built from the tables above, so that the server and the page agree on
+/// what plays as it is. When it doesn't, the server converts to HLS, and
+/// copies the video when the box takes it: only the sound is converted when
+/// only the sound is the problem.
+pub fn device_profile() -> serde_json::Value {
+    let join = |l: &[&str]| l.join(",");
+    // The lossless parts of DTS aren't taken (`lossless_dts`).
+    let not_dts_hd: Vec<serde_json::Value> = ["DTS-HD MA", "DTS-HD HRA", "DTS-HD MA + DTS:X", "DTS:X"]
+        .iter()
+        .map(|p| serde_json::json!({"Condition": "NotEquals", "Property": "AudioProfile", "Value": p, "IsRequired": false}))
+        .collect();
+    let sub = |format: &str, method: &str| serde_json::json!({"Format": format, "Method": method});
+    serde_json::json!({
+        "Name": "Matte",
+        "MaxStreamingBitrate": MAX_BITRATE,
+        "MaxStaticBitrate": MAX_BITRATE,
+        "MusicStreamingTranscodingBitrate": 192_000,
+        "DirectPlayProfiles": [
+            {"Type": "Video", "Container": join(CONTAINERS), "VideoCodec": join(VIDEO), "AudioCodec": join(AUDIO)},
+        ],
+        "TranscodingProfiles": [
+            {
+                "Type": "Video",
+                "Container": "ts",
+                "Protocol": "hls",
+                "Context": "Streaming",
+                "VideoCodec": "h264,hevc",
+                "AudioCodec": "aac,ac3,eac3",
+                "MaxAudioChannels": "6",
+                "MinSegments": 1,
+                "BreakOnNonKeyFrames": true,
+            },
+        ],
+        "CodecProfiles": [
+            {"Type": "VideoAudio", "Codec": "dts", "Conditions": not_dts_hd},
+        ],
+        // Text and picture subtitles inside the file are the player's;
+        // text ones may also come as a file (VTT) of their own.
+        "SubtitleProfiles": [
+            sub("srt", "Embed"), sub("subrip", "Embed"), sub("ass", "Embed"), sub("ssa", "Embed"), sub("vtt", "Embed"), sub("webvtt", "Embed"),
+            sub("pgssub", "Embed"), sub("dvdsub", "Embed"), sub("dvbsub", "Embed"),
+            sub("vtt", "External"), sub("srt", "External"), sub("subrip", "External"), sub("ass", "External"), sub("ssa", "External"),
+        ],
+    })
+}
 
 /// What a viewer would call a codec in a sentence.
 fn name(s: &MediaStream) -> String {
@@ -78,6 +131,17 @@ pub fn cannot_play(container: &str, streams: &[MediaStream]) -> Option<String> {
     None
 }
 
+/// What the page says under Play of a file the box can't play as it is
+/// (`cannot_play`'s reason): the server converts it, the sound alone when
+/// that is what the box can't take.
+pub fn conversion(reason: &str) -> String {
+    if reason.ends_with(" audio") {
+        format!("Plays with the sound converted by the server ({reason})")
+    } else {
+        format!("Plays converted by the server ({reason})")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +167,34 @@ mod tests {
         assert_eq!(cannot_play("mov,mp4,m4a,3gp,3g2,mj2", &core), None);
         // Nothing known: nothing said.
         assert_eq!(cannot_play("", &[]), None);
+    }
+
+    #[test]
+    fn the_device_profile_is_made_of_the_tables() {
+        let p = device_profile();
+        let direct = &p["DirectPlayProfiles"][0];
+        let has = |key: &str, name: &str| direct[key].as_str().unwrap().split(',').any(|c| c == name);
+        assert!(has("Container", "mkv") && has("Container", "matroska") && has("VideoCodec", "hevc") && has("AudioCodec", "eac3"));
+        assert!(!has("AudioCodec", "truehd") && !has("VideoCodec", "prores"), "what the box can't decode isn't offered");
+        // HLS, with the video copied when it can be: h264 and hevc are taken.
+        let hls = &p["TranscodingProfiles"][0];
+        assert_eq!((&hls["Container"], &hls["Protocol"], &hls["Type"]), (&"ts".into(), &"hls".into(), &"Video".into()));
+        assert_eq!((&hls["VideoCodec"], &hls["AudioCodec"]), (&"h264,hevc".into(), &"aac,ac3,eac3".into()));
+        // DTS-HD is refused: its core alone plays.
+        let dts = &p["CodecProfiles"][0];
+        assert_eq!((&dts["Type"], &dts["Codec"]), (&"VideoAudio".into(), &"dts".into()));
+        assert!(dts["Conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["Property"] == "AudioProfile" && c["Value"] == "DTS-HD MA" && c["Condition"] == "NotEquals"));
+        assert!(p["MaxStreamingBitrate"].as_u64().unwrap() >= 100_000_000);
+    }
+
+    #[test]
+    fn the_page_says_what_the_server_converts() {
+        assert_eq!(conversion("DTS-HD MA audio"), "Plays with the sound converted by the server (DTS-HD MA audio)");
+        assert_eq!(conversion("PRORES video"), "Plays converted by the server (PRORES video)");
     }
 
     #[test]
