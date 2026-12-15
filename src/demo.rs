@@ -212,6 +212,38 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
     true
 }
 
+/// The made-up genres: each title has one, by its number.
+pub fn genres() -> Vec<crate::filter::Genre> {
+    [("0a01", "Comedy"), ("0a02", "Drama"), ("0a03", "Science Fiction")]
+        .iter()
+        .map(|(id, name)| crate::filter::Genre { id: (*id).into(), name: (*name).into() })
+        .collect()
+}
+
+/// What the made-up server answers for the library in front, as the
+/// real one would: the titles that pass its filter.
+pub fn serve(j: &mut Jellyfin) {
+    let Some(v) = j.library_view().cloned() else { return };
+    let all = match v.id.as_str() {
+        "v1" => films(),
+        "v2" => shows(),
+        _ => return,
+    };
+    let f = j.filter();
+    let passes = |i: &Item| {
+        let n: usize = i.id[1..].parse().unwrap_or(0);
+        !(f.unwatched && i.played())
+            && !(f.favorites && !i.favorite())
+            // Every third film is in 4K.
+            && !(f.uhd && !n.is_multiple_of(3))
+            && f.genre.as_ref().is_none_or(|g| genres().get(n % 3).is_some_and(|x| x.id == g.id))
+            && f.decade.is_none_or(|d| i.production_year.is_some_and(|y| y / 10 * 10 == u32::from(d)))
+    };
+    let items: Vec<Item> = all.into_iter().filter(passes).collect();
+    let section = j.nav.section;
+    j.libraries[section] = library(items);
+}
+
 fn server() -> Server {
     Server { id: String::new(), url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
 }
@@ -221,7 +253,7 @@ fn user(name: &str, has_password: bool) -> PublicUser {
 }
 
 fn library(items: Vec<Item>) -> Library {
-    Library { next: Some(items.len()), total: items.len(), items, loading: false, error: None, want: None }
+    Library { next: Some(items.len()), total: items.len(), found: Some(items.len()), items, loading: false, error: None, want: None }
 }
 
 /// An item as the server would send it.

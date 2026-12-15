@@ -4,6 +4,7 @@
 //! go into URLs), missing fields. Calls block: the app makes them on
 //! worker threads.
 
+use crate::filter::{Filter, Genre};
 use matte_http::{Client, Error, Headers};
 use serde::{Deserialize, Serialize};
 
@@ -589,6 +590,30 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
+/// The library grid's request: its titles from the `start`th, sorted and
+/// filtered.
+fn library_path(user: &str, view: &View, start: usize, limit: usize, sort: crate::sort::Sort, filter: &Filter) -> String {
+    format!(
+        "/Items?userId={user}&parentId={}&includeItemTypes={}&recursive=true&{}{}\
+         &startIndex={start}&limit={limit}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
+        view.id,
+        view.kind.types(),
+        sort.query(),
+        filter.query()
+    )
+}
+
+/// The request counting the titles before a letter of the rail, among
+/// those that pass the filter.
+fn letter_path(user: &str, view: &View, before: &str, filter: &Filter) -> String {
+    format!(
+        "/Items?userId={user}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{before}{}&limit=0",
+        view.id,
+        view.kind.types(),
+        filter.query()
+    )
+}
+
 pub(crate) fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -806,29 +831,40 @@ impl Api {
     /// The films or shows of a library, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
     // would put the collection.
-    pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&{}\
-             &startIndex={start}&limit={limit}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,SortName",
+    pub fn library(&self, view: &View, start: usize, limit: usize, sort: crate::sort::Sort, filter: &Filter) -> Result<Items, Error> {
+        self.items(&library_path(self.user_id(), view, start, limit, sort, filter))
+    }
+
+    /// The genres of a library's titles, by name.
+    pub fn genres(&self, view: &View) -> Result<Vec<Genre>, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        #[derive(Default)]
+        struct Entry {
+            id: String,
+            #[serde(deserialize_with = "or_default")]
+            name: String,
+        }
+        let a: Answer = self.get(&format!(
+            "/Genres?userId={}&parentId={}&includeItemTypes={}&sortBy=SortName&sortOrder=Ascending&limit={MAX_CHILDREN}",
             self.user_id(),
             view.id,
-            view.kind.types(),
-            sort.query()
-        ))
+            view.kind.types()
+        ))?;
+        Ok(a.items.into_iter().filter(|e| is_id(&e.id) && !e.name.is_empty()).map(|e| Genre { id: e.id, name: e.name }).collect())
     }
 
     /// How many titles of a library sorted by name come before letter `i`
     /// of the rail (`sort::LETTERS`): where it starts in the grid.
-    pub fn letter_index(&self, view: &View, i: usize, descending: bool) -> Result<usize, Error> {
-        let Some(filter) = crate::sort::before(i, descending) else { return Ok(0) };
-        Ok(self
-            .items(&format!(
-                "/Items?userId={}&parentId={}&includeItemTypes={}&recursive=true&collapseBoxSetItems=false&{filter}&limit=0",
-                self.user_id(),
-                view.id,
-                view.kind.types(),
-            ))?
-            .total)
+    pub fn letter_index(&self, view: &View, i: usize, descending: bool, filter: &Filter) -> Result<usize, Error> {
+        let Some(before) = crate::sort::before(i, descending) else { return Ok(0) };
+        Ok(self.items(&letter_path(self.user_id(), view, &before, filter))?.total)
     }
 
     /// Films and episodes left in the middle, last watched first.
@@ -1285,6 +1321,41 @@ mod tests {
     }
 
     #[test]
+    fn a_filtered_library_asks_the_server_for_those_titles() {
+        let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
+        let f = Filter { unwatched: true, decade: Some(2010), ..Default::default() };
+        let path = library_path("ab12", &films, 0, 100, Default::default(), &f);
+        assert!(path.contains("&sortBy=SortName&sortOrder=Ascending&isPlayed=false&years=2010,2011,"), "{path}");
+        assert!(!path.contains("isFavorite"), "{path}");
+        // The letter rail counts among the same titles.
+        let path = letter_path("ab12", &films, "nameLessThan=S", &Filter { favorites: true, ..Default::default() });
+        assert!(path.ends_with("&collapseBoxSetItems=false&nameLessThan=S&isFavorite=true&limit=0"), "{path}");
+    }
+
+    #[test]
+    fn favorites_are_added_with_a_post_and_removed_with_a_delete() {
+        let (api, rx) = server(200, "");
+        api.set_favorite("00ff", true).unwrap();
+        assert_eq!(rx.recv().unwrap().0, "POST /UserFavoriteItems/00ff?userId=ab12 HTTP/1.1");
+        api.set_favorite("00ff", false).unwrap();
+        assert_eq!(rx.recv().unwrap().0, "DELETE /UserFavoriteItems/00ff?userId=ab12 HTTP/1.1");
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"00ff","Name":"Film","Type":"Movie","UserData":{"IsFavorite":true}}],"TotalRecordCount":1}"#);
+        let got = api.favorites(24).unwrap();
+        assert!(got.items[0].favorite());
+        let (line, ..) = rx.recv().unwrap();
+        assert!(line.contains("isFavorite=true") && line.contains("includeItemTypes=Movie,Series"), "{line}");
+    }
+
+    #[test]
+    fn the_genres_of_a_library_are_listed_without_bad_ids() {
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"0a","Name":"Comedy"},{"Id":"../x","Name":"Evil"},{"Id":"0b","Name":null}]}"#);
+        let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
+        assert_eq!(api.genres(&films).unwrap(), vec![Genre { id: "0a".into(), name: "Comedy".into() }]);
+        let (line, ..) = rx.recv().unwrap();
+        assert!(line.starts_with("GET /Genres?userId=ab12&parentId=f1&includeItemTypes=Movie&"), "{line}");
+    }
+
+    #[test]
     fn items_survive_missing_and_null_fields_and_bad_ids() {
         let (api, rx) = server(
             200,
@@ -1297,7 +1368,7 @@ mod tests {
                "TotalRecordCount":7}"#,
         );
         let films = View { id: "f1".into(), name: "Films".into(), kind: ViewKind::Films };
-        let got = api.library(&films, 100, PAGE, Default::default()).unwrap();
+        let got = api.library(&films, 100, PAGE, Default::default(), &Default::default()).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));

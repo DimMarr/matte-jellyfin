@@ -365,3 +365,18 @@ fn favorites_are_a_row_on_home_and_a_heart_on_the_poster() {
     assert_eq!(pixel(&p, 118, 274), HEART, "Arrival's heart");
     assert_ne!(pixel(&p, 390, 274), HEART, "Blade Runner 2049 has none");
 }
+
+#[test]
+fn a_library_is_filtered_from_its_bar_and_the_filters_are_kept() {
+    // The bar's list: the six sorts, then Unwatched, Favorites.
+    let (_, _) = render("filter", "library-demo right down up ok down down down down down down down ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-filter");
+    let kept = std::fs::read_to_string(dir.join("local-storage/filters")).expect("the filters in LocalStorage");
+    assert!(kept.contains(r#""v1":{"unwatched":false,"favorites":true,"uhd":false,"genre":null,"decade":null}"#), "{kept}");
+    assert!(!dir.join("local-storage/sort").exists(), "the sorts are kept apart");
+    // Decade, 2020s: nothing in the made-up library is that recent.
+    let (_, _) = render("filter-decade", "library-demo right down up ok down down down down down down down down down down ok down ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jellyfin-render/data-filter-decade");
+    let kept = std::fs::read_to_string(dir.join("local-storage/filters")).unwrap();
+    assert!(kept.contains(r#""decade":2020"#), "{kept}");
+}

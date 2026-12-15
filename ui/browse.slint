@@ -319,7 +319,7 @@ export component BrowseView {
         focused: root.active && root.in-content && root.focus-index == i;
     }
 
-    // A library's sort, above its posters.
+    // A library's sort and filters, above its posters.
     if root.kind == 0: sort-bar := Rectangle {
         property <bool> focused: root.active && root.in-content && root.on-bar;
         property <length> grow: self.focused ? 3px : 0px;
@@ -343,7 +343,7 @@ export component BrowseView {
             }
             Text {
                 vertical-alignment: center;
-                text: "Sort: " + root.sort-text;
+                text: root.sort-text;
                 color: sort-bar.focused ? Theme.ground : Theme.text;
                 font-family: Theme.ui-font;
                 font-size: 24px;

@@ -15,6 +15,7 @@ mod decode;
 mod demo;
 mod discovery;
 mod featured;
+mod filter;
 mod nav;
 mod next_up;
 mod pick;
@@ -192,6 +193,9 @@ struct Library {
     /// Where the next page starts; None before the first.
     next: Option<usize>,
     total: usize,
+    /// How many titles match the filter, as the server counted them (None
+    /// before it answered).
+    found: Option<usize>,
     loading: bool,
     error: Option<String>,
     /// A letter of the rail starts there: loading up to it.
@@ -391,8 +395,12 @@ enum Over {
     /// Something that can't be undone, asked first.
     Ask(Question),
     Code(Code),
-    /// How the library in front is sorted.
+    /// How the library in front is sorted and filtered.
     Sort,
+    /// Its genre filter: Any, or one of the library's genres.
+    Genre,
+    /// Its decade filter.
+    Decade,
     /// The next episode, about to start.
     Next(Box<UpNext>),
 }
@@ -486,6 +494,24 @@ enum Open {
     PlayNext,
     /// Sort the library in front this way (the same: the other way round).
     Sort(sort::By),
+    /// Flip a yes-or-no filter of the library in front.
+    Toggle(Toggle),
+    /// Choose its genre, from the library's.
+    Genres,
+    /// Filter by this genre (an index in the list shown), or any.
+    Genre(Option<usize>),
+    Decades,
+    Decade(Option<u16>),
+    /// Show every title again.
+    ClearFilters,
+}
+
+/// A yes-or-no filter.
+#[derive(Clone, Copy)]
+enum Toggle {
+    Unwatched,
+    Favorites,
+    Uhd,
 }
 
 struct Jellyfin {
@@ -545,6 +571,10 @@ struct Jellyfin {
     sortings: u64,
     /// How each library is sorted, by its id.
     sorts: HashMap<String, sort::Sort>,
+    /// How each library is filtered, by its id.
+    filters: HashMap<String, filter::Filter>,
+    /// The genres of a library (its id), as the server listed them last.
+    genres: Option<(String, Vec<filter::Genre>)>,
     /// Counts the searches: answers to an older one are dropped.
     searches: u64,
     pages: Vec<Page>,
@@ -731,6 +761,8 @@ fn main() {
         sortings: 0,
         home: Home::default(),
         sorts: sort::load(app.data_dir(), app.local_storage()),
+        filters: filter::load(app.local_storage()),
+        genres: None,
         told_no_library: false,
         libraries: no_libraries(),
         query: String::new(),
@@ -1384,10 +1416,10 @@ impl Jellyfin {
     /// OK on letter `i` of the rail: its first title, once loaded that far.
     fn jump(&mut self, i: usize) {
         let Some(view) = self.library_view().cloned() else { return };
-        let (descending, sortings) = (self.sort().descending, self.sortings);
+        let (descending, sortings, filter) = (self.sort().descending, self.sortings, self.filter());
         let id = view.id.clone();
         self.ask(
-            move |api| api.letter_index(&view, i, descending),
+            move |api| api.letter_index(&view, i, descending, &filter),
             move |j, r| match r {
                 Ok(at) => {
                     let Some(s) = j.views.iter().position(|v| v.id == id) else { return };
@@ -1428,9 +1460,42 @@ impl Jellyfin {
         self.views.get(self.nav.section).is_some_and(|v| v.kind == ViewKind::Home)
     }
 
+    /// The genres of the library in front, asked again (those known stay
+    /// listed meanwhile).
+    fn load_genres(&mut self) {
+        let Some(view) = self.library_view().cloned() else { return };
+        if system::headless() {
+            self.genres = Some((view.id, demo::genres()));
+            return;
+        }
+        self.ask(
+            {
+                let view = view.clone();
+                move |api| api.genres(&view)
+            },
+            move |j, r| match r {
+                Ok(list) => {
+                    j.genres = Some((view.id, list));
+                    // Focus on the genre in use.
+                    if matches!(j.over.last(), Some(Over::Genre)) {
+                        let at = j.filter().genre.and_then(|g| j.genres.as_ref().and_then(|(_, l)| l.iter().position(|x| x.id == g.id)));
+                        j.nav.row = at.map_or(0, |i| i + 1);
+                    }
+                }
+                Err(e) => j.app.notify(explain(&e), Tone::Info),
+            },
+        );
+    }
+
     /// How the library in front is sorted.
     fn sort(&self) -> sort::Sort {
         self.library_view().and_then(|v| self.sorts.get(&v.id)).copied().unwrap_or_default()
+    }
+
+    /// How the library in front is filtered.
+    fn filter(&self) -> filter::Filter {
+        let Some(v) = self.library_view() else { return Default::default() };
+        self.filters.get(&v.id).cloned().unwrap_or_default().only(v.kind)
     }
 
     /// Home's rows again; what it shows stays until they come.
@@ -1542,13 +1607,33 @@ impl Jellyfin {
         let Some(id) = self.library_view().map(|v| v.id.clone()) else { return };
         let s = self.sort().chosen(by);
         self.sorts.insert(id, s);
-        self.sortings += 1;
         sort::save(self.app.local_storage(), &self.sorts);
+        self.reload();
+    }
+
+    /// The library in front, filtered as `f` says, from its first poster.
+    fn filtered(&mut self, f: filter::Filter) {
+        let Some(id) = self.library_view().map(|v| v.id.clone()) else { return };
+        if self.filter() == f {
+            return;
+        }
+        self.filters.insert(id, f);
+        filter::save(self.app.local_storage(), &self.filters);
+        self.reload();
+    }
+
+    /// The library in front asked again from its first poster, as it is
+    /// now sorted and filtered.
+    fn reload(&mut self) {
+        self.sortings += 1;
         if let Some(l) = self.libraries.get_mut(self.nav.section) {
             *l = Library::default();
         }
         (self.nav.item, self.scroll) = (0, 0.0);
         self.load_section();
+        if system::headless() {
+            demo::serve(self);
+        }
     }
 
     /// The tabs: the libraries, then Search.
@@ -1658,11 +1743,11 @@ impl Jellyfin {
         // On the way to a letter: all the way in one go.
         let limit = l.want.map_or(PAGE, |w| (w + 4 * COLUMNS).saturating_sub(start).clamp(PAGE, JUMP_MAX));
         let id = view.as_ref().map(|v| v.id.clone());
-        let (sort, sortings) = (self.sort(), self.sortings);
+        let (sort, sortings, filter) = (self.sort(), self.sortings, self.filter());
         self.ask(
             move |api| match (query, view) {
                 (Some(q), _) => api.search(&q, start),
-                (None, Some(v)) => api.library(&v, start, limit, sort),
+                (None, Some(v)) => api.library(&v, start, limit, sort, &filter),
                 (None, None) => Ok(Items::default()),
             },
             move |j, r| {
@@ -1692,6 +1777,7 @@ impl Jellyfin {
                             log::info!("jellyfin: search: {} found", items.len());
                         }
                         l.next = Some(start + received);
+                        l.found = Some(total);
                         // An empty page ends the list whatever the total says;
                         // shuffled, one page: the next would be shuffled anew.
                         l.total = if received == 0 {
@@ -2277,9 +2363,30 @@ impl Jellyfin {
         match self.over.last() {
             Some(Over::Code(_)) => vec![row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Next(_)) => vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Genre) => {
+                let now = self.filter().genre;
+                let mut rows = vec![row("Any genre", "", if now.is_none() { "check" } else { "" }, Open::Genre(None))];
+                match &self.genres {
+                    Some((id, list)) if self.library_view().is_some_and(|v| v.id == *id) => rows.extend(
+                        list.iter()
+                            .enumerate()
+                            .map(|(i, g)| row(&g.name, "", if now.as_ref().is_some_and(|n| n.id == g.id) { "check" } else { "" }, Open::Genre(Some(i)))),
+                    ),
+                    _ => rows.push(row("Loading genres…", "", "", Open::Nothing)),
+                }
+                rows
+            }
+            Some(Over::Decade) => {
+                let now = self.filter().decade;
+                let mut rows = vec![row("Any decade", "", if now.is_none() { "check" } else { "" }, Open::Decade(None))];
+                rows.extend(
+                    filter::DECADES.iter().map(|&d| row(&filter::decade_label(d), "", if now == Some(d) { "check" } else { "" }, Open::Decade(Some(d)))),
+                );
+                rows
+            }
             Some(Over::Sort) => {
                 let now = self.sort();
-                sort::By::ALL
+                let mut rows: Vec<Row> = sort::By::ALL
                     .iter()
                     .map(|&by| {
                         let mut r = row(by.label(), "", if by == now.by { "check" } else { "" }, Open::Sort(by));
@@ -2294,7 +2401,25 @@ impl Jellyfin {
                         }
                         r
                     })
-                    .collect()
+                    .collect();
+                let f = self.filter();
+                let kind = self.library_view().map(|v| v.kind);
+                let switch = |label: &str, on: bool, t| Row { switch: Some(on), ..row(label, "", "", Open::Toggle(t)) };
+                rows.push(switch("Unwatched", f.unwatched, Toggle::Unwatched));
+                rows.push(switch("Favorites", f.favorites, Toggle::Favorites));
+                if matches!(kind, Some(ViewKind::Films | ViewKind::Mixed)) {
+                    rows.push(switch("4K", f.uhd, Toggle::Uhd));
+                }
+                if kind != Some(ViewKind::Collections) {
+                    let genre = f.genre.as_ref().map_or("Any", |g| g.name.as_str());
+                    rows.push(Row { value: genre.into(), ..row("Genre", "", "", Open::Genres) });
+                    let decade = f.decade.map_or("Any".into(), filter::decade_label);
+                    rows.push(Row { value: decade, ..row("Decade", "", "", Open::Decades) });
+                }
+                if !f.is_empty() {
+                    rows.push(row("Show every title", "Clear the filters", "restart", Open::ClearFilters));
+                }
+                rows
             }
             Some(Over::Ask(q)) => {
                 let (_, _, yes) = self.question(*q);
@@ -2591,6 +2716,46 @@ impl Jellyfin {
                 self.close_over();
                 self.nav.pop();
                 self.sorted(by);
+            }
+            // The list stays open: several filters in a row.
+            Open::Toggle(t) => {
+                let mut f = self.filter();
+                match t {
+                    Toggle::Unwatched => f.unwatched = !f.unwatched,
+                    Toggle::Favorites => f.favorites = !f.favorites,
+                    Toggle::Uhd => f.uhd = !f.uhd,
+                }
+                self.filtered(f);
+            }
+            Open::ClearFilters => {
+                self.filtered(Default::default());
+                // The row is gone: the focus stays in the list.
+                self.nav.row = self.nav.row.min(self.setup_rows().len().saturating_sub(1));
+            }
+            Open::Genres => {
+                self.open_over(Over::Genre);
+                self.load_genres();
+            }
+            Open::Decades => {
+                self.open_over(Over::Decade);
+                self.nav.row = self.filter().decade.and_then(|d| filter::DECADES.iter().position(|x| *x == d)).map_or(0, |i| i + 1);
+            }
+            Open::Genre(i) => {
+                let genre = match i {
+                    Some(i) => match &self.genres {
+                        Some((_, list)) => list.get(i).cloned(),
+                        None => return,
+                    },
+                    None => None,
+                };
+                self.close_over();
+                self.nav.pop();
+                self.filtered(filter::Filter { genre, ..self.filter() });
+            }
+            Open::Decade(decade) => {
+                self.close_over();
+                self.nav.pop();
+                self.filtered(filter::Filter { decade, ..self.filter() });
             }
         }
     }
@@ -3001,6 +3166,18 @@ impl Jellyfin {
                         }
                         for s in &mut j.home.rows {
                             s.items.iter_mut().for_each(put);
+                        }
+                        // A library showing only favorites asks again.
+                        let only: Vec<usize> =
+                            j.views.iter().enumerate().filter(|(_, v)| j.filters.get(&v.id).is_some_and(|f| f.favorites)).map(|(i, _)| i).collect();
+                        if !only.is_empty() {
+                            j.sortings += 1;
+                            for i in only {
+                                if let Some(l) = j.libraries.get_mut(i) {
+                                    *l = Library::default();
+                                }
+                            }
+                            j.load_section();
                         }
                         // The Favorites row changed.
                         if j.home.loaded {
@@ -3990,7 +4167,8 @@ impl Jellyfin {
         ui.set_jumping(self.libraries.get(self.nav.section).is_some_and(|l| l.want.is_some()));
         ui.set_query(self.query.as_str().into());
         let s = self.sort();
-        ui.set_sort_text(format!("{} · {}", s.by.label(), s.order()).into());
+        let found = self.libraries.get(self.nav.section).and_then(|l| l.found);
+        ui.set_sort_text(filter::bar_text(s, &self.filter(), found).into());
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         match place {
@@ -4002,8 +4180,16 @@ impl Jellyfin {
             }
             Place::Over if matches!(self.over.last(), Some(Over::Sort)) => {
                 let name = self.views.get(self.nav.section).map(|v| v.name.as_str()).unwrap_or_default();
-                title = format!("Sort {name}");
+                title = format!("Sort and filter {name}");
                 info = "Kept for this library.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Genre)) => {
+                title = "Genre".into();
+                info = "Only the titles of this genre.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Decade)) => {
+                title = "Decade".into();
+                info = "Only the titles released in these ten years.".into();
             }
             Place::Over if self.code().is_some() => {
                 title = "Enter this code on your phone".into();
@@ -4072,6 +4258,7 @@ impl Jellyfin {
                             (None, None) if searching => "Searching…".into(),
                             (None, None) => "Loading…".into(),
                             _ if searching => format!("No film or show matches “{}”.", self.query),
+                            _ if !self.filter().is_empty() => "No titles match these filters.".into(),
                             _ => match view.map(|v| v.kind) {
                                 Some(ViewKind::Films) => "This library has no films.".into(),
                                 Some(ViewKind::Shows) => "This library has no shows.".into(),
@@ -4104,7 +4291,7 @@ impl Jellyfin {
         ui.set_empty_text(empty.into());
         ui.set_error(place == Place::Over && self.error.is_some());
         ui.set_step(match self.over.last() {
-            Some(Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort) => 0,
+            Some(Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort | Over::Genre | Over::Decade) => 0,
             _ if self.addressing() => 1,
             _ => 2,
         });

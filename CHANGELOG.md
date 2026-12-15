@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Favorites: "Add to favorites" and "Remove from favorites" on a film,
   show, episode or collection's page, a heart on the poster of each
   favorite, and a Favorites row on Home.
+- A library's bar is now "Sort & filter": besides the sort, it filters
+  the titles by Unwatched, Favorites, 4K, genre and decade, and says how
+  many match. The filters are kept for each library, and the letter rail
+  follows them. (There is no HDR filter: Jellyfin can't filter by it.)
 
 ## [0.5.0] - 2026-12-15
 
