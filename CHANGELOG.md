@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-14
+## [0.5.0] - 2026-12-15
 
 ### Added
 
@@ -248,7 +248,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.2...v0.4.3
