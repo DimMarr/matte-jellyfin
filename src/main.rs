@@ -2666,7 +2666,7 @@ impl Jellyfin {
             let at = p.item.resume_ms();
             if at > 0 {
                 rows.push((row(&format!("Resume from {}", fmt_duration(at)), "", "", "play"), Act::Play(p.item.clone(), at)));
-                rows.push((row("Play from the beginning", "", "", "restart"), Act::Play(p.item.clone(), 0)));
+                rows.push((row("Start over", "", "From the beginning", "restart"), Act::Play(p.item.clone(), 0)));
             } else {
                 rows.push((row("Play", "", "", "play"), Act::Play(p.item.clone(), 0)));
             }
@@ -2713,7 +2713,7 @@ impl Jellyfin {
                 let (audio, subtitles) = tracks::summary(&d.media_streams, self.tracks_of(p));
                 let subtitles = if subtitles == "Automatic" { String::new() } else { format!("Subtitles {}", subtitles.to_lowercase()) };
                 let value = [audio, subtitles].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ");
-                rows.push((row("Audio & subtitles", "", &value, ""), Act::Tracks));
+                rows.push((row("Audio & subtitles", "", &value, "subtitles"), Act::Tracks));
             }
         }
         if matches!(p.item.kind, Kind::Movie | Kind::Episode) {
@@ -2736,8 +2736,8 @@ impl Jellyfin {
         }
         if matches!(p.item.kind, Kind::Movie | Kind::Series | Kind::Episode | Kind::BoxSet) {
             rows.push(match p.item.favorite() {
-                true => (row("Remove from favorites", "", "", "heart-solid"), Act::Favorite(false)),
-                false => (row("Add to favorites", "", "", "heart"), Act::Favorite(true)),
+                true => (row("Favorite", "", "In your favorites: OK to remove it", "heart-solid"), Act::Favorite(false)),
+                false => (row("Favorite", "", "Add it to your favorites", "heart"), Act::Favorite(true)),
             });
         }
         if p.playable() && p.children.is_empty() {
@@ -3887,6 +3887,7 @@ impl Jellyfin {
                     "play" => icons.get_play(),
                     "restart" => icons.get_restart(),
                     "check" => icons.get_check(),
+                    "subtitles" => icons.get_subtitles(),
                     "heart" | "heart-solid" => HEART.into(),
                     _ => Default::default(),
                 },

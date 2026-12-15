@@ -34,7 +34,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The cast and crew of a film or an episode, as photos under its buttons;
   a show has a "Cast & crew" button. OK on a person opens their films and
   shows on the server.
-- Favorites: "Add to favorites" and "Remove from favorites" on a film,
+- Favorites: a Favorite button (its heart filled when it is one) on a film,
   show, episode or collection's page, a heart on the poster of each
   favorite, and a Favorites row on Home.
 - A library's bar is now "Sort & filter": besides the sort, it filters

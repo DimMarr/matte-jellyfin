@@ -53,7 +53,8 @@ component Pill {
         padding-right: 36px;
         spacing: 14px;
         alignment: center;
-        Icon {
+        // Some buttons have no icon (Cast & crew): no gap for one.
+        if root.button.icon != "": Icon {
             y: (parent.height - self.height) / 2;
             data: root.button.icon;
             filled: root.button.filled || root.button.icon == Icons.play;
