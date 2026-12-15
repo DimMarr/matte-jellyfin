@@ -76,7 +76,7 @@ pub fn badges(streams: &[MediaStream]) -> Vec<String> {
 }
 
 /// "English" for "eng"; the code itself, upper case, when unknown.
-fn language(code: &str) -> String {
+pub(crate) fn language(code: &str) -> String {
     let name = match code.to_ascii_lowercase().as_str() {
         "eng" => "English",
         "fre" | "fra" => "French",

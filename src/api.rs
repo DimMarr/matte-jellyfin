@@ -625,11 +625,13 @@ pub fn after(episodes: &[Item], id: &str) -> Option<Item> {
 }
 
 /// The signed-in user, as `Api::account` has them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Account {
     pub image_tag: Option<String>,
     /// An administrator, or allowed to change their own settings.
     pub may_change_picture: bool,
+    /// Their audio and subtitle settings.
+    pub tracks: crate::tracks::Prefs,
 }
 
 /// Where user `id`'s picture is sent or removed: Jellyfin 10.9's route,
@@ -1164,6 +1166,20 @@ impl Api {
             primary_image_tag: Option<String>,
             #[serde(default)]
             policy: Option<Policy>,
+            #[serde(default)]
+            configuration: Option<Configuration>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Configuration {
+            #[serde(default, deserialize_with = "or_default")]
+            audio_language_preference: String,
+            #[serde(default, deserialize_with = "or_default")]
+            subtitle_language_preference: String,
+            #[serde(default, deserialize_with = "or_default")]
+            subtitle_mode: String,
+            #[serde(default)]
+            play_default_audio_track: Option<bool>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -1179,7 +1195,13 @@ impl Api {
         }
         let a: Answer = self.get(&format!("/Users/{id}"))?;
         let may_change_picture = a.policy.is_some_and(|p| p.is_administrator || p.enable_user_preference_access);
-        Ok(Account { image_tag: a.primary_image_tag.filter(|t| !t.is_empty()), may_change_picture })
+        let tracks = a.configuration.map_or_else(Default::default, |c| crate::tracks::Prefs {
+            audio_language: c.audio_language_preference,
+            subtitle_language: c.subtitle_language_preference,
+            mode: crate::tracks::Mode::parse(&c.subtitle_mode),
+            play_default_audio: c.play_default_audio_track.unwrap_or(true),
+        });
+        Ok(Account { image_tag: a.primary_image_tag.filter(|t| !t.is_empty()), may_change_picture, tracks })
     }
 
     /// The signed-in user's picture is now `png`.
@@ -1444,6 +1466,19 @@ mod tests {
     }
 
     #[test]
+    fn the_users_audio_and_subtitle_settings_are_read() {
+        let json =
+            r#"{"Configuration":{"AudioLanguagePreference":"eng","SubtitleLanguagePreference":"fre","SubtitleMode":"Smart","PlayDefaultAudioTrack":false}}"#;
+        let t = server(200, json).0.account().unwrap().tracks;
+        assert_eq!((t.audio_language.as_str(), t.subtitle_language.as_str()), ("eng", "fre"));
+        assert_eq!((t.mode, t.play_default_audio), (crate::tracks::Mode::Smart, false));
+        // Not said (null language, no setting): Jellyfin's defaults.
+        let t = server(200, r#"{"Configuration":{"AudioLanguagePreference":null,"SubtitleMode":"Default"}}"#).0.account().unwrap().tracks;
+        assert_eq!(t, crate::tracks::Prefs::default());
+        assert_eq!(server(200, "{}").0.account().unwrap().tracks, crate::tracks::Prefs::default());
+    }
+
+    #[test]
     fn who_may_change_their_picture() {
         let policy = |p: &'static str| server(200, p).0.account().unwrap().may_change_picture;
         assert!(policy(r#"{"Policy":{"IsAdministrator":true,"EnableUserPreferenceAccess":false}}"#));
@@ -1451,7 +1486,7 @@ mod tests {
         assert!(!policy(r#"{"Policy":{"IsAdministrator":false,"EnableUserPreferenceAccess":false}}"#));
         assert!(!policy(r#"{"Name":"Ana"}"#), "not said: not offered");
         let (api, rx) = server(200, r#"{"PrimaryImageTag":"t2","Policy":{}}"#);
-        assert_eq!(api.account().unwrap(), Account { image_tag: Some("t2".into()), may_change_picture: false });
+        assert_eq!(api.account().unwrap(), Account { image_tag: Some("t2".into()), may_change_picture: false, ..Default::default() });
         assert!(rx.recv().unwrap().0.starts_with("GET /Users/ab12 "));
     }
 

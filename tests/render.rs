@@ -383,3 +383,26 @@ fn a_library_is_filtered_from_its_bar_and_the_filters_are_kept() {
     let kept = std::fs::read_to_string(dir.join("local-storage/filters")).unwrap();
     assert!(kept.contains(r#""decade":2020"#), "{kept}");
 }
+
+#[test]
+fn a_film_page_offers_its_audio_and_subtitles() {
+    // Right of Play: the button, then the two lists.
+    let (_, log) = render("tracks", "library-demo right down ok film-demo right ok down ok");
+    assert!(!log.contains("ERROR"), "{log}");
+}
+
+#[test]
+fn the_chosen_subtitles_start_with_the_film() {
+    let (_, log) = render("tracks-play", "library-demo right down ok film-demo right ok down ok down down ok back left ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(play.contains(r#""subtitle_stream":4"#), "{play}");
+    // The sound was left to the player: nothing asked.
+    assert!(!play.contains("audio_stream"), "{play}");
+}
+
+#[test]
+fn without_a_choice_the_play_request_names_no_track() {
+    let (_, log) = render("tracks-none", "library-demo right down ok ok");
+    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    assert!(!play.contains("audio_stream") && !play.contains("subtitle_stream"), "{play}");
+}

@@ -21,6 +21,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   converted. The server is told it is a transcode and is asked to stop
   converting when playback ends. Needs transcoding allowed for the user
   on the server.
+- A title starts with the audio and subtitles your Jellyfin settings ask
+  for (preferred languages, the subtitle mode, "play default audio
+  track"), instead of whatever the file flags: pick French subtitles and
+  English audio once in Jellyfin and a multi-language file starts that
+  way. The two-letter and three-letter codes of a language are the same
+  (fre and fra, ger and deu).
+- An "Audio & subtitles" button on a film or episode's page lists the
+  file's sounds and subtitles (with Off), checks the ones in use, and
+  keeps your choice for that title until the app closes. Play and Resume
+  use it. Subtitle files next to the video are offered too.
 - The cast and crew of a film or an episode, as photos under its buttons;
   a show has a "Cast & crew" button. OK on a person opens their films and
   shows on the server.

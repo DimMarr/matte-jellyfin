@@ -31,6 +31,7 @@ mod session;
 mod sort;
 mod system;
 mod title;
+mod tracks;
 mod unsent;
 mod views_cache;
 
@@ -271,6 +272,8 @@ enum Act {
     Child(usize),
     /// A show's cast and crew, on a page of their own.
     Cast,
+    /// The audio track and subtitles this title starts with.
+    Tracks,
 }
 
 impl Page {
@@ -287,10 +290,18 @@ impl Page {
         !self.children.is_empty() && self.children.iter().all(|c| c.kind == Kind::Person)
     }
 
-    /// Why the file may not play on this box, for under Play.
-    fn cannot_play(&self) -> Option<String> {
+    /// Why the file may not play on this box as it is, for under Play,
+    /// with `audio` (the stream's index) as the sound.
+    fn cannot_play(&self, audio: Option<i64>) -> Option<String> {
         let d = self.details.as_ref().filter(|_| self.playable())?;
-        decode::cannot_play(d.media_sources.first().map(|s| s.container.as_str()).unwrap_or_default(), &d.media_streams)
+        let mut streams = d.media_streams.clone();
+        if let Some(i) = audio {
+            // The sound played is the chosen one: it is the one looked at.
+            for s in streams.iter_mut().filter(|s| s.kind == "Audio") {
+                s.is_default = s.index == i;
+            }
+        }
+        decode::cannot_play(d.media_sources.first().map(|s| s.container.as_str()).unwrap_or_default(), &streams)
     }
 
     fn playable(&self) -> bool {
@@ -417,6 +428,12 @@ enum Over {
     Decade,
     /// The next episode, about to start.
     Next(Box<UpNext>),
+    /// The page's title: its audio track and subtitles, for this time.
+    Tracks,
+    /// Its audio tracks.
+    Audio,
+    /// Its subtitles.
+    Subtitles,
 }
 
 /// The episode after the one that just ended, starting by itself unless
@@ -518,6 +535,16 @@ enum Open {
     Decade(Option<u16>),
     /// Show every title again.
     ClearFilters,
+    /// Choose the audio track of the title in front.
+    Audios,
+    /// Choose its subtitles.
+    SubtitleList,
+    /// Start with this audio stream (its index).
+    Audio(i64),
+    /// Start with this subtitle stream (its index), or with none.
+    Subtitle(Option<i64>),
+    /// Back to the user's Jellyfin settings.
+    SettingsTracks,
 }
 
 /// A yes-or-no filter.
@@ -551,6 +578,12 @@ struct Jellyfin {
     /// Whether each user (by id) may change their picture, as the server
     /// said when they came in use.
     may_change_picture: HashMap<String, bool>,
+    /// The signed-in user's audio and subtitle settings, as the server said
+    /// when they came in use and when a title was played.
+    prefs: tracks::Prefs,
+    /// What the viewer chose for a title (by id) over those, kept while the
+    /// app runs.
+    tracks: HashMap<String, tracks::Override>,
     /// The Account panel in front offers "Change picture": as known when
     /// it opened, so no row appears above the focused one.
     panel_picture: bool,
@@ -763,6 +796,8 @@ fn main() {
         users_known: false,
         want_user: None,
         may_change_picture: HashMap::new(),
+        prefs: tracks::Prefs::default(),
+        tracks: HashMap::new(),
         panel_picture: false,
         bank: Vec::new(),
         found: Vec::new(),
@@ -1160,6 +1195,9 @@ impl Jellyfin {
         self.trying = None;
         self.codes = false;
         self.over.clear();
+        // Another user's settings and choices aren't this one's.
+        self.prefs = tracks::Prefs::default();
+        self.tracks.clear();
         self.attempt += 1;
         self.views.clear();
         self.home = Home::default();
@@ -2453,6 +2491,41 @@ impl Jellyfin {
         match self.over.last() {
             Some(Over::Code(_)) => vec![row("Cancel", "", "chevron-left", Open::Close)],
             Some(Over::Next(_)) => vec![row("Play now", "", "play", Open::PlayNext), row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Tracks) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let audio = tracks::audio_tracks(&streams);
+                let (a, s) = tracks::summary(&streams, choice);
+                let mut rows = Vec::new();
+                if !audio.is_empty() {
+                    rows.push(Row { value: a, ..row("Audio", "The sound it starts with", "", Open::Audios) });
+                }
+                rows.push(Row { value: s, ..row("Subtitles", "Off, or one of the file's", "", Open::SubtitleList) });
+                if self.page_override().is_some_and(|o| !o.is_empty()) {
+                    rows.push(row("Use my Jellyfin settings", "Your languages, and when to show subtitles", "restart", Open::SettingsTracks));
+                }
+                rows
+            }
+            Some(Over::Audio) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let now = tracks::audio_in_use(&streams, choice).map(|s| s.index);
+                tracks::audio_tracks(&streams)
+                    .iter()
+                    .enumerate()
+                    .map(|(n, s)| {
+                        let (label, detail) = tracks::audio_label(s, n + 1);
+                        row(&label, &detail, if now == Some(s.index) { "check" } else { "" }, Open::Audio(s.index))
+                    })
+                    .collect()
+            }
+            Some(Over::Subtitles) => {
+                let Some((streams, choice)) = self.page_tracks() else { return vec![] };
+                let mut rows = vec![row("Off", "", if choice.subtitle == tracks::Sub::Off { "check" } else { "" }, Open::Subtitle(None))];
+                rows.extend(tracks::subtitle_tracks(&streams).iter().enumerate().map(|(n, s)| {
+                    let (label, detail) = tracks::subtitle_label(s, n + 1);
+                    row(&label, &detail, if choice.subtitle == tracks::Sub::Stream(s.index) { "check" } else { "" }, Open::Subtitle(Some(s.index)))
+                }));
+                rows
+            }
             Some(Over::Genre) => {
                 let now = self.filter().genre;
                 let mut rows = vec![row("Any genre", "", if now.is_none() { "check" } else { "" }, Open::Genre(None))];
@@ -2629,6 +2702,16 @@ impl Jellyfin {
                     (_, None) => ("Resume", f.name.clone()),
                 };
                 rows.push((row(label, "", &d, "play"), Act::Play(f.clone(), at)));
+            }
+        }
+        if p.playable() {
+            // Something to choose from: another sound, or a subtitle.
+            let d = p.details.as_ref().filter(|d| tracks::audio_tracks(&d.media_streams).len() > 1 || !tracks::subtitle_tracks(&d.media_streams).is_empty());
+            if let Some(d) = d {
+                let (audio, subtitles) = tracks::summary(&d.media_streams, self.tracks_of(p));
+                let subtitles = if subtitles == "Automatic" { String::new() } else { format!("Subtitles {}", subtitles.to_lowercase()) };
+                let value = [audio, subtitles].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ");
+                rows.push((row("Audio & subtitles", "", &value, ""), Act::Tracks));
             }
         }
         if matches!(p.item.kind, Kind::Movie | Kind::Episode) {
@@ -2821,6 +2904,38 @@ impl Jellyfin {
                 }
                 self.filtered(f);
             }
+            Open::Audios => {
+                self.open_over(Over::Audio);
+                let at = self.page_tracks().and_then(|(streams, c)| {
+                    let now = tracks::audio_in_use(&streams, c)?.index;
+                    tracks::audio_tracks(&streams).iter().position(|s| s.index == now)
+                });
+                self.nav.row = at.unwrap_or(0);
+            }
+            Open::SubtitleList => {
+                self.open_over(Over::Subtitles);
+                let at = self.page_tracks().and_then(|(streams, c)| match c.subtitle {
+                    tracks::Sub::Off => Some(0),
+                    tracks::Sub::Stream(i) => tracks::subtitle_tracks(&streams).iter().position(|s| s.index == i).map(|p| p + 1),
+                    tracks::Sub::Auto => None,
+                });
+                self.nav.row = at.unwrap_or(0);
+            }
+            // Back on the title's choices, which say it now.
+            Open::Audio(i) => {
+                self.close_over();
+                self.nav.pop();
+                self.choose_tracks(|o| o.audio = Some(i));
+            }
+            Open::Subtitle(i) => {
+                self.close_over();
+                self.nav.pop();
+                self.choose_tracks(|o| o.subtitle = Some(i));
+            }
+            Open::SettingsTracks => {
+                self.choose_tracks(|o| *o = tracks::Override::default());
+                self.nav.row = self.nav.row.min(self.setup_rows().len().saturating_sub(1));
+            }
             Open::ClearFilters => {
                 self.filtered(Default::default());
                 // The row is gone: the focus stays in the list.
@@ -2957,6 +3072,7 @@ impl Jellyfin {
         if let Some(id) = self.session.user().map(|u| u.id.clone()) {
             self.may_change_picture.insert(id, a.may_change_picture);
         }
+        self.prefs = a.tracks;
         self.picture_changed(a.image_tag);
     }
 
@@ -3165,6 +3281,36 @@ impl Jellyfin {
         );
     }
 
+    /// What the viewer chose for the title of `page` over the user's settings.
+    fn tracks_of(&self, page: &Page) -> tracks::Choice {
+        let over = self.tracks.get(&page.item.id).copied().unwrap_or_default();
+        page.details
+            .as_ref()
+            .map(|d| tracks::choose(&d.media_streams, &self.prefs, &over))
+            .unwrap_or(tracks::Choice { audio: None, subtitle: tracks::Sub::Auto })
+    }
+
+    /// The streams of the page in front and what it starts with.
+    fn page_tracks(&self) -> Option<(Vec<api::MediaStream>, tracks::Choice)> {
+        let p = self.pages.last()?;
+        Some((p.details.as_ref()?.media_streams.clone(), self.tracks_of(p)))
+    }
+
+    /// The viewer's choices for the page in front, if any.
+    fn page_override(&self) -> Option<tracks::Override> {
+        self.tracks.get(&self.pages.last()?.item.id).copied()
+    }
+
+    /// Change what the viewer chose for the page in front.
+    fn choose_tracks(&mut self, change: impl FnOnce(&mut tracks::Override)) {
+        let Some(id) = self.pages.last().map(|p| p.item.id.clone()) else { return };
+        let o = self.tracks.entry(id.clone()).or_default();
+        change(o);
+        if o.is_empty() {
+            self.tracks.remove(&id);
+        }
+    }
+
     fn page_open(&mut self, i: usize) {
         let Some(act) = self.page_rows().get(i).map(|(_, a)| a.clone()) else { return };
         let Some(p) = self.pages.last() else { return };
@@ -3175,6 +3321,7 @@ impl Jellyfin {
             Act::Play(item, at) => self.play(item, at),
             Act::Retry => self.load_children(),
             Act::Cast => self.open_cast(),
+            Act::Tracks => self.open_over(Over::Tracks),
             // A show or a season: every episode of it, asked first.
             Act::Mark(watched) if matches!(p.item.kind, Kind::Series | Kind::Season) => self.open_over(Over::Ask(Question::Mark(watched))),
             Act::Mark(watched) => {
@@ -3348,14 +3495,21 @@ impl Jellyfin {
         if self.api().is_none() || self.starting {
             return;
         }
+        let (over, prefs) = (self.tracks.get(&item.id).copied().unwrap_or_default(), self.prefs.clone());
         if system::headless() {
-            return self.start_playing(item, at_ms, None);
+            // No server to ask: the page's details are what is known.
+            let fetched = self.api().zip(self.pages.last().filter(|p| p.item.id == item.id)).and_then(|(api, p)| {
+                let d = p.details.clone()?;
+                let choice = tracks::choose(&d.media_streams, &prefs, &over);
+                Some(playing::Fetched { plan: playing::Plan::direct_with(&api, &item.id, None, &d.media_streams, choice), details: d, poster: None })
+            });
+            return self.start_playing(item, at_ms, fetched);
         }
         self.starting = true;
         let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, &cache),
+            move |api| playing::fetch(&api, &it, &cache, over, prefs),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -3375,8 +3529,7 @@ impl Jellyfin {
         };
         let url = plan.url.clone();
         // The token goes in the headers: the URL is logged and shown. The
-        // sandbox's player takes no subtitle files and no segments to skip
-        // yet.
+        // sandbox's player takes no segments to skip yet.
         let headers = api.headers().into_iter().map(|(name, value)| player::Header { name, value }).collect();
         self.app.play(player::Play {
             url: url.clone(),
@@ -3388,11 +3541,11 @@ impl Jellyfin {
             chapters: (!chapters.is_empty()).then_some(chapters),
             trickplay: None,
             audio: None,
-            subtitles: None,
+            subtitles: (!plan.subtitles.is_empty()).then_some(plan.subtitles),
             skip: None,
-            audio_stream: None,
-            subtitle_stream: None,
-            subtitle_external: None,
+            audio_stream: plan.audio_stream,
+            subtitle_stream: plan.subtitle_stream,
+            subtitle_external: plan.subtitle_external,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: plan.session, method: plan.method, started: false, resume_ms, last_ms: at_ms });
@@ -3808,7 +3961,7 @@ impl Jellyfin {
                         d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>(),
                     )),
                     tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
-                    warning: p.cannot_play().map(|w| decode::conversion(&w)).unwrap_or_default().into(),
+                    warning: p.cannot_play(self.tracks_of(p).audio).map(|w| decode::conversion(&w)).unwrap_or_default().into(),
                 }
             }
             None => PageFacts::default(),
@@ -4344,6 +4497,18 @@ impl Jellyfin {
                 title = "Genre".into();
                 info = "Only the titles of this genre.".into();
             }
+            Place::Over if matches!(self.over.last(), Some(Over::Tracks)) => {
+                title = "Audio & subtitles".into();
+                info = "For this title, until the app closes. Otherwise your Jellyfin settings choose.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Audio)) => {
+                title = "Audio".into();
+                info = "The sound it starts with.".into();
+            }
+            Place::Over if matches!(self.over.last(), Some(Over::Subtitles)) => {
+                title = "Subtitles".into();
+                info = "Shown from the start. You can still change them while it plays.".into();
+            }
             Place::Over if matches!(self.over.last(), Some(Over::Decade)) => {
                 title = "Decade".into();
                 info = "Only the titles released in these ten years.".into();
@@ -4456,7 +4621,9 @@ impl Jellyfin {
         ui.set_empty_text(empty.into());
         ui.set_error(place == Place::Over && self.error.is_some());
         ui.set_step(match self.over.last() {
-            Some(Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort | Over::Genre | Over::Decade) => 0,
+            Some(
+                Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort | Over::Genre | Over::Decade | Over::Tracks | Over::Audio | Over::Subtitles,
+            ) => 0,
             _ if self.addressing() => 1,
             _ => 2,
         });

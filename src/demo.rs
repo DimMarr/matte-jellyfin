@@ -53,10 +53,10 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // when they came in use).
         "account-demo" => {
             let tag = j.session.user().and_then(|u| u.image_tag.clone());
-            j.account_known(crate::Account { image_tag: tag, may_change_picture: true });
+            j.account_known(crate::Account { image_tag: tag, may_change_picture: true, ..Default::default() });
         }
         // The panel is open: the server's answer comes only now.
-        "late-account-demo" => j.account_known(crate::Account { image_tag: None, may_change_picture: true }),
+        "late-account-demo" => j.account_known(crate::Account { image_tag: None, may_change_picture: true, ..Default::default() }),
         // Ana and Leo signed in, Leo last, then a new start: asked who is
         // watching, or not.
         "ask-demo" | "reopen-demo" => {
@@ -354,11 +354,11 @@ fn details() -> crate::api::Details {
         ],
         "MediaSources": [{"Container": "matroska,webm"}],
         "MediaStreams": [
-            {"Type": "Video", "Codec": "hevc", "Profile": "Main 10", "IsDefault": true, "Width": 3840, "Height": 2160, "VideoRange": "HDR", "VideoRangeType": "HDR10"},
-            {"Type": "Audio", "Codec": "dts", "Profile": "DTS-HD MA", "IsDefault": true, "Language": "eng", "Channels": 8},
-            {"Type": "Audio", "Codec": "ac3", "Language": "fre", "Channels": 6},
-            {"Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
-            {"Type": "Subtitle", "Codec": "subrip", "Language": "fre"},
+            {"Index": 0, "Type": "Video", "Codec": "hevc", "Profile": "Main 10", "IsDefault": true, "Width": 3840, "Height": 2160, "VideoRange": "HDR", "VideoRangeType": "HDR10"},
+            {"Index": 1, "Type": "Audio", "Codec": "dts", "Profile": "DTS-HD MA", "IsDefault": true, "Language": "eng", "Channels": 8},
+            {"Index": 2, "Type": "Audio", "Codec": "ac3", "Language": "fre", "Channels": 6},
+            {"Index": 3, "Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
+            {"Index": 4, "Type": "Subtitle", "Codec": "subrip", "Language": "fre"},
         ],
     }))
     .expect("made-up details")
