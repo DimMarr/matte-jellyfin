@@ -359,6 +359,11 @@ impl Nav {
         let col = self.home_cols[r].min(rows[r].saturating_sub(1));
         let moved = vec![Step::Moved];
         match action {
+            // Search's first row: the bar above it; Home's: the tabs.
+            Action::Up if r == 0 && self.on_search() => {
+                self.on_bar = true;
+                moved
+            }
             Action::Up if r == 0 => {
                 self.in_content = false;
                 moved
@@ -588,6 +593,28 @@ mod tests {
         let mut j = Nav { section: 2, in_content: true, item: 3, ..Nav::with(2) };
         j.clamp(&none);
         assert!(j.in_content && j.on_bar, "the results went away");
+    }
+
+    #[test]
+    fn search_results_are_rows_under_the_bar() {
+        let c = Counts { home: vec![4, 2, 7], ..at(Place::Library, 13) };
+        let mut j = Nav { section: 2, in_content: true, on_bar: true, ..Nav::with(2) };
+        assert!(j.on_search());
+        j.handle(Action::Down, &c);
+        assert!(!j.on_bar && j.home_row == 0, "down from the bar: the first row");
+        j.handle(Action::Right, &c);
+        j.handle(Action::Right, &c);
+        j.handle(Action::Down, &c);
+        assert_eq!((j.home_row, j.home_cols[1]), (1, 0), "the next row, at its own card");
+        j.handle(Action::Right, &c);
+        assert!(j.handle(Action::Right, &c).is_empty(), "the row's end");
+        j.handle(Action::Up, &c);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Home(0, 2))], "back in the column it was left in");
+        j.handle(Action::Up, &c);
+        assert!(j.on_bar && j.in_content, "up from the first row: the search bar, not the tabs");
+        j.handle(Action::Down, &c);
+        j.handle(Action::Back, &c);
+        assert!(!j.in_content, "back: the tabs");
     }
 
     #[test]

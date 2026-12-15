@@ -25,6 +25,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   follows them. (There is no HDR filter: Jellyfin can't filter by it.)
 - A season's episodes show their still, "E5 · Name", runtime and air date,
   and the focused one shows its title, air date and overview above.
+- Search finds episodes, people and collections too, besides films and
+  shows: one row for each kind that has results (up to 24 of each), with
+  an episode's still captioned "Show · S1 · E2". OK opens its page.
 
 ## [0.5.0] - 2026-12-15
 

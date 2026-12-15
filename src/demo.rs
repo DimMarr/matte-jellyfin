@@ -145,13 +145,28 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             // The featured title's backdrop, as if it had loaded.
             j.backdrop_shown = Some(backdrop());
         }
-        // What a search for "e" found, films and shows together.
+        // What a search for "e" found: films, shows, episodes, people and a
+        // collection, each in its row.
         "search-demo" => {
-            let found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            let mut found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            found.extend(episodes("Severance").into_iter().take(5));
+            for (n, name) in ["Emily Blunt", "Eva Green", "Ewan McGregor", "Elizabeth Olsen"].iter().enumerate() {
+                found.push(item(serde_json::json!({"Id": format!("a{n:03}"), "Name": name, "Type": "Person", "ImageTags": {"Primary": "t"}})));
+            }
+            found.push(item(serde_json::json!({"Id": "c001", "Name": "The Dune Collection", "Type": "BoxSet", "ImageTags": {"Primary": "t"}})));
             j.query = "e".into();
             j.searches += 1;
             let i = j.nav.search();
-            j.libraries[i] = library(found);
+            j.libraries[i] = library(crate::results::arrange(found));
+            // Their pictures, as the server would send them.
+            let (w, h) = crate::CARD;
+            for (n, it) in j.libraries[i].items.clone().iter().enumerate() {
+                if it.kind == crate::api::Kind::Episode {
+                    j.posters.insert(format!("{}@{w}x{h}", it.id), Some(still_at(w, h, n)));
+                } else {
+                    j.posters.insert(it.id.clone(), Some(poster(n)));
+                }
+            }
         }
         // A collection's page, its films loaded.
         "saga-demo" => {

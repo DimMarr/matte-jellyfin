@@ -199,6 +199,9 @@ fn search_is_after_the_libraries_and_finds_films_and_shows() {
     // What was found: the first result has the focus, under the bar.
     let (p, _) = render("found", "library-demo right right right down search-demo down");
     assert_eq!(pixel(&p, 84, 400), FOCUS, "the first result's ring");
+    // Rows per kind: down twice to Episodes, three along; the row scrolled up.
+    let (p, _) = render("found-episodes", "library-demo right right right down search-demo down down down right right right");
+    assert_eq!(pixel(&p, 863, 275), FOCUS, "an episode's still in its row");
 }
 
 #[test]

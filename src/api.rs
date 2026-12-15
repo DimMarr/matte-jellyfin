@@ -931,14 +931,36 @@ impl Api {
         ))
     }
 
-    /// Films and shows whose name has `term` in it, best match first.
-    pub fn search(&self, term: &str, start: usize) -> Result<Items, Error> {
-        self.items(&format!(
-            "/Items?userId={}&searchTerm={}&includeItemTypes=Movie,Series&recursive=true\
-             &startIndex={start}&limit={PAGE}&enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
-            self.user_id(),
-            encoded(term)
-        ))
+    /// What has `term` in its name, as rows' worth: up to `PER_KIND` films,
+    /// shows, episodes and collections (one `/Items` request each, so a
+    /// kind with many matches doesn't crowd out the others), and people
+    /// (`/Persons`), in the order of the rows. Kinds that failed are left
+    /// out unless none answered.
+    pub fn search(&self, term: &str) -> Result<Items, Error> {
+        let limit = crate::results::PER_KIND;
+        let user = self.user_id();
+        let term = encoded(term);
+        let mut found = Vec::new();
+        let mut failed = None;
+        let mut asked = Vec::new();
+        for kind in ["Movie", "Series", "Episode", "BoxSet"] {
+            asked.push(self.items(&format!(
+                "/Items?userId={user}&searchTerm={term}&includeItemTypes={kind}&recursive=true&limit={limit}\
+                 &enableImageTypes={IMAGES}&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview,PremiereDate"
+            )));
+        }
+        asked.push(self.items(&format!("/Persons?userId={user}&searchTerm={term}&limit={limit}&enableImageTypes=Primary&imageTypeLimit=1")));
+        for r in asked {
+            match r {
+                Ok(l) => found.extend(l.items),
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if let (Some(e), true) = (failed, found.is_empty()) {
+            return Err(e);
+        }
+        let items = crate::results::arrange(found);
+        Ok(Items { received: items.len(), total: items.len(), items })
     }
 
     /// The next episode of each show being watched (Jellyfin's Next up):
@@ -1408,9 +1430,15 @@ mod tests {
     #[test]
     fn what_is_searched_stays_in_its_parameter() {
         let (api, rx) = server(200, r#"{"Items":[{"Id":"01","Type":"Series"}],"TotalRecordCount":1}"#);
-        assert_eq!(api.search("é a&b=c#/ +%", 0).unwrap().items.len(), 1);
-        let line = rx.recv().unwrap().0;
-        assert!(line.contains("&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&includeItemTypes=Movie,Series&"), "{line}");
+        // The server's one answer comes five times (four kinds, people): once.
+        assert_eq!(api.search("é a&b=c#/ +%").unwrap().items.len(), 1);
+        let lines: Vec<String> = (0..5).map(|_| rx.recv().unwrap().0).collect();
+        let term = "&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&";
+        assert!(lines[0].contains(&format!("/Items?userId=ab12{term}includeItemTypes=Movie&")), "{}", lines[0]);
+        assert!(
+            lines[1].contains("includeItemTypes=Series&") && lines[2].contains("includeItemTypes=Episode&") && lines[3].contains("includeItemTypes=BoxSet&")
+        );
+        assert!(lines[4].starts_with("GET /Persons?userId=ab12") && lines[4].contains(term), "{}", lines[4]);
     }
 
     #[test]

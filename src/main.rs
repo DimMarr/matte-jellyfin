@@ -26,6 +26,7 @@ mod pictures;
 #[rustfmt::skip]
 mod platform;
 mod playing;
+mod results;
 mod session;
 mod sort;
 mod system;
@@ -175,6 +176,15 @@ const CARD: (u32, u32) = (352, 198);
 const CARD_PITCH: f32 = 392.0;
 const CARD_ACROSS: usize = 4;
 const HERO_LOGO: (u32, u32) = (540, 200);
+/// Search's rows (ui/browse.slint's geometry): the first starts under the
+/// field; a row's name is this high, then its cards, their captions and a
+/// gap; once scrolled, the focused row's name is at `SEARCH_FOCUS_Y`.
+const SEARCH_TOP: f32 = 250.0;
+const SEARCH_HEAD: f32 = 56.0;
+const SEARCH_CAPTION: f32 = 76.0;
+const SEARCH_GAP: f32 = 30.0;
+const SEARCH_FOCUS_Y: f32 = 120.0;
+const POSTER_PITCH: f32 = 272.0;
 /// A library's posters start under the tabs and the sort button; once
 /// scrolled, the focused row stands this far from the top, the row above
 /// it peeking.
@@ -1621,6 +1631,16 @@ impl Jellyfin {
 
     /// OK on a card of Home.
     fn home_open(&mut self, row: usize, col: usize) {
+        // Search's rows: a film, show, episode, person or collection opens
+        // its page.
+        if self.nav.on_search() {
+            let rows = self.found_rows();
+            let item = results::flat(&rows, row, col).and_then(|i| self.libraries.get(self.nav.section)?.items.get(i)).cloned();
+            if let Some(item) = item {
+                self.open(item, String::new());
+            }
+            return;
+        }
         let Some(s) = self.home.rows.get(row) else { return };
         let Some(item) = s.items.get(col).cloned() else { return };
         // Watch as on the system's Home: a film plays, a show opens.
@@ -1779,7 +1799,7 @@ impl Jellyfin {
         let (sort, sortings, filter) = (self.sort(), self.sortings, self.filter());
         self.ask(
             move |api| match (query, view) {
-                (Some(q), _) => api.search(&q, start),
+                (Some(q), _) => api.search(&q),
                 (None, Some(v)) => api.library(&v, start, limit, sort, &filter),
                 (None, None) => Ok(Items::default()),
             },
@@ -2385,7 +2405,16 @@ impl Jellyfin {
         }
         self.scroll = 0.0;
         self.nav.item = 0;
+        (self.nav.home_row, self.nav.home_cols) = (0, Vec::new());
         self.load_section();
+    }
+
+    /// What Search found, in its rows (kinds with results only).
+    fn found_rows(&self) -> Vec<(results::Group, usize)> {
+        if !self.nav.on_search() {
+            return vec![];
+        }
+        self.libraries.get(self.nav.section).map(|l| results::rows(&l.items)).unwrap_or_default()
     }
 
     // ------------------------------------------------------------ rows ----
@@ -2632,6 +2661,10 @@ impl Jellyfin {
             let home: Vec<usize> = self.home.rows.iter().map(|r| r.items.len()).collect();
             let home_loop = self.home.rows.first().is_some_and(|r| r.kind == ShelfKind::Featured);
             return Counts { place, items: home.len(), home, home_loop, ..Default::default() };
+        }
+        let found = if place == Place::Library { self.found_rows() } else { vec![] };
+        if !found.is_empty() {
+            return Counts { place, items, home: found.iter().map(|(_, n)| *n).collect(), ..Default::default() };
         }
         if place == Place::Pick {
             let items = self.cards().len();
@@ -4024,6 +4057,8 @@ impl Jellyfin {
                     },
                     x: 96.0 + (c as f32 - off as f32) * CARD_PITCH,
                     y,
+                    w: CARD.0 as f32,
+                    h: CARD.1 as f32,
                 });
                 if self.nav.in_content && row == r && c == col {
                     focus = cards.len() as i32 - 1;
@@ -4032,6 +4067,67 @@ impl Jellyfin {
             heads.push(HomeHead { title: self.home.rows[r].title.clone().into(), y });
         }
         (heads, cards, focus, on_watch)
+    }
+
+    /// Search's rows, placed in the screen's coordinates before scrolling:
+    /// the heads, the cards, the focused card's index in them (-1: none),
+    /// and how far the rows scroll (none until the focus is past the first).
+    fn search_cards(&mut self) -> (Vec<HomeHead>, Vec<HomeCard>, i32, f32) {
+        let rows = self.found_rows();
+        self.nav.home_cols.resize(rows.len(), 0);
+        let on = self.nav.in_content && !self.nav.on_bar;
+        let focused = self.nav.home_row.min(rows.len() - 1);
+        let (mut heads, mut cards, mut focus, mut scroll) = (Vec::new(), Vec::new(), -1, 0.0);
+        let (mut top, mut start) = (SEARCH_TOP, 0);
+        for (r, &(group, n)) in rows.iter().enumerate() {
+            let (size, pitch, across, height) =
+                if group.wide() { (CARD, CARD_PITCH, CARD_ACROSS, CARD.1 as f32) } else { (POSTER, POSTER_PITCH, COLUMNS, POSTER.1 as f32) };
+            let col = self.nav.home_cols[r].min(n - 1);
+            // The focus moves right until the third card, then the row.
+            let off = col.saturating_sub(across - 2).min(n.saturating_sub(across));
+            if r == focused && on && r > 0 {
+                scroll = top - SEARCH_FOCUS_Y;
+            }
+            let items: Vec<Item> = self.libraries[self.nav.section].items.iter().skip(start).take(n).cloned().collect();
+            for (c, i) in items.iter().enumerate() {
+                let near = c + 1 >= off && c <= off + across + 1;
+                let picture = match (near, group) {
+                    (false, _) => Picture::Coming,
+                    (_, results::Group::Episodes) => self.card_picture(i),
+                    _ => self.poster(i),
+                };
+                let (has_poster, poster, loading) = picture.tile();
+                let subtitle = match group {
+                    results::Group::Episodes => results::episode_line(i),
+                    results::Group::Collections => "Collection".into(),
+                    results::Group::People => String::new(),
+                    _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
+                };
+                cards.push(HomeCard {
+                    tile: PosterTile {
+                        title: i.name.as_str().into(),
+                        subtitle: subtitle.into(),
+                        has_poster,
+                        poster,
+                        loading,
+                        progress: i.progress(),
+                        watched: i.played() && i.kind != Kind::Episode,
+                        favorite: i.favorite(),
+                    },
+                    x: 96.0 + (c as f32 - off as f32) * pitch,
+                    y: top + SEARCH_HEAD,
+                    w: size.0 as f32,
+                    h: size.1 as f32,
+                });
+                if on && r == focused && c == col {
+                    focus = cards.len() as i32 - 1;
+                }
+            }
+            heads.push(HomeHead { title: group.title().into(), y: top });
+            top += SEARCH_HEAD + height + SEARCH_CAPTION + SEARCH_GAP;
+            start += n;
+        }
+        (heads, cards, focus, scroll)
     }
 
     /// How far Home's rows slide up: once the focus is on the second, the
@@ -4279,10 +4375,10 @@ impl Jellyfin {
                     if l.items.is_empty() {
                         empty = match (&l.error, l.next) {
                             (Some(e), _) => e.clone(),
-                            _ if searching && self.query.is_empty() => "Find a film or a show by its name.".into(),
+                            _ if searching && self.query.is_empty() => "Find a film, show, episode, person or collection by its name.".into(),
                             (None, None) if searching => "Searching…".into(),
                             (None, None) => "Loading…".into(),
-                            _ if searching => format!("No film or show matches “{}”.", self.query),
+                            _ if searching => format!("Nothing matches “{}”.", self.query),
                             _ if !self.filter().is_empty() => "No titles match these filters.".into(),
                             _ => match view.map(|v| v.kind) {
                                 Some(ViewKind::Films) => "This library has no films.".into(),
@@ -4360,7 +4456,20 @@ impl Jellyfin {
             self.home_hero(&ui);
             return;
         }
+        if grid && searching && !self.found_rows().is_empty() {
+            let (heads, cards, focus, scroll) = self.search_cards();
+            update_model(&self.m_tiles, Vec::new());
+            update_model(&self.m_heads, heads);
+            update_model(&self.m_home, cards);
+            self.scroll = scroll;
+            ui.set_focus_index(focus);
+            ui.set_first(0);
+            ui.set_scroll(scroll);
+            return;
+        }
         if grid {
+            update_model(&self.m_heads, Vec::new());
+            update_model(&self.m_home, Vec::new());
             let item = self.nav.item;
             // At the top (the tabs and the bar showing) until the focus is
             // past the first row; then the focused row at one height.
