@@ -3,7 +3,7 @@
 //! steps the SDK hands over (`App::on_script_step`). Never a real server:
 //! headless runs make no request (`Jellyfin::ask`).
 
-use crate::api::{Account, Item, PublicUser, Server, User, View, ViewKind};
+use crate::api::{Item, PublicUser, Server, User, View, ViewKind};
 use crate::{Jellyfin, Library};
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 
@@ -13,12 +13,57 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // A server found, its users to choose from.
         "server-demo" => {
             j.forget();
-            j.session.server = Some(server());
-            j.session.user = None;
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
             j.users = vec![user("Ana", true), user("Leo", false)];
             j.codes = true;
             j.nav.reset();
         }
+        // "Choose your server": two saved (the first also found on the
+        // network), one only found.
+        "servers-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(Server { id: "a".repeat(32), ..server() });
+            j.session.add_server(Server { id: "c".repeat(32), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() });
+            j.session.last_server = None;
+            let found = |id: &str, url: &str, name: &str| crate::discovery::Found { id: id.repeat(32), url: url.into(), name: name.into() };
+            j.found = vec![found("a", "http://192.168.1.20:8096", "Living room"), found("b", "http://nas.local:8096", "NAS")];
+            j.nav.reset();
+        }
+        // "Who's watching?": Ana with her picture, Leo without one.
+        "users-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
+            let ana = PublicUser { id: "u-ana".into(), primary_image_tag: Some("demo".into()), ..user("Ana", true) };
+            j.users = vec![ana, PublicUser { id: "u-leo".into(), ..user("Leo", false) }];
+            j.codes = true;
+            let (w, h) = crate::AVATAR;
+            j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar(crate::AVATAR)));
+            j.nav.reset();
+        }
+        // Ana and Leo signed in, Leo last, then a new start: asked who is
+        // watching, or not.
+        "ask-demo" | "reopen-demo" => {
+            j.forget();
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            j.session.add_server(server());
+            for (id, name) in [("u-ana", "Ana"), ("u-leo", "Leo")] {
+                j.session.signed_in(User { id: id.into(), name: name.into(), token: "demo".into(), image_tag: None });
+            }
+            j.session.ask_user = step == "ask-demo";
+            j.codes = true;
+            j.launched();
+        }
+        // The server turned the token of who is watching down.
+        "refused-demo" => {
+            if let Some(id) = j.session.user().map(|u| u.id.clone()) {
+                j.refused(&id);
+            }
+        }
+        // The server in use doesn't answer when its libraries are asked for.
+        "unreachable-demo" => j.views_failed(matte_http::Error::Network("connection refused".into())),
         // "Use your phone": the code to enter there.
         "code-demo" => {
             j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));
@@ -26,10 +71,15 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         // Signed in: films and shows, some with posters, some watched.
         "library-demo" => {
             j.forget();
-            j.session.server = Some(server());
-            j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
-            let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
-            j.session.others = vec![Account { server: other, user: None }];
+            j.session = crate::session::Session { device_id: j.session.device_id.clone(), ..crate::session::Session::empty() };
+            let other = Server { id: String::new(), url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
+            j.session.add_server(other);
+            j.session.add_server(server());
+            j.session.signed_in(User { id: "a1".into(), name: "Ana".into(), token: "demo".into(), image_tag: Some("demo".into()) });
+            // Her picture, at the top right and on the Account panel.
+            for (w, h) in [crate::AVATAR_HEADER, crate::AVATAR_PANEL] {
+                j.posters.insert(format!("a1#avatar@{w}x{h}"), Some(avatar((w, h))));
+            }
             let views = vec![
                 View { id: "v1".into(), name: "Films".into(), kind: ViewKind::Films },
                 View { id: "v2".into(), name: "Shows".into(), kind: ViewKind::Shows },
@@ -135,11 +185,11 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
 }
 
 fn server() -> Server {
-    Server { url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
+    Server { id: String::new(), url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
 }
 
 fn user(name: &str, has_password: bool) -> PublicUser {
-    PublicUser { name: name.into(), has_password }
+    PublicUser { id: String::new(), name: name.into(), has_password, primary_image_tag: None }
 }
 
 fn library(items: Vec<Item>) -> Library {
@@ -297,6 +347,22 @@ fn still() -> slint::Image {
     for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
         *p = Rgb8Pixel { r: (30.0 + 60.0 * x) as u8, g: (60.0 + 50.0 * (1.0 - y)) as u8, b: (90.0 + 80.0 * y) as u8 };
+    }
+    slint::Image::from_rgb8(b)
+}
+
+/// A user's picture: a warm face-like disc on a cool ground.
+fn avatar((w, h): (u32, u32)) -> slint::Image {
+    let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 / w as f32 - 0.5, (i as u32 / w) as f32 / h as f32);
+        let head = x * x + (y - 0.4) * (y - 0.4) < 0.05;
+        let shoulders = y > 0.75 && x.abs() < 0.4;
+        *p = if head || shoulders {
+            Rgb8Pixel { r: 222, g: (170.0 - 40.0 * y) as u8, b: 130 }
+        } else {
+            Rgb8Pixel { r: 60, g: (110.0 + 60.0 * y) as u8, b: 160 }
+        };
     }
     slint::Image::from_rgb8(b)
 }

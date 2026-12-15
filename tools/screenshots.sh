@@ -12,7 +12,8 @@ shot() {
     target/debug/matte-jellyfin --headless --data "$data/$1" --script "$2 shot:$out/$1.png"
 }
 shot home "library-demo home-demo down down"
-shot users "server-demo"
+shot servers "servers-demo"
+shot profiles "users-demo"
 shot quick-connect "server-demo code-demo"
 shot films "library-demo right down"
 shot film "library-demo right down ok pictures-demo"

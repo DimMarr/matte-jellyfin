@@ -19,7 +19,7 @@
 
 Matte ships small: Files and Settings. Everything else is an app you
 choose to install, and this is the one for [Jellyfin](https://jellyfin.org).
-Sign in once with the remote (or with your phone), browse your films and
+Pick your server, say who's watching, browse your films and
 shows, and press OK: the system player takes it from there, at the film's
 own refresh rate, in HDR if it has it, with its subtitles, audio tracks and
 chapters.
@@ -52,12 +52,20 @@ sign-ins don't move to the sandboxed app. Sign in again once.
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/users.png" alt="Who's watching: the server's users, Use your phone, Type a user name and password"></td>
-    <td><img src="docs/screenshots/quick-connect.png" alt="Quick Connect: a six-digit code to enter on a phone"></td>
+    <td><img src="docs/screenshots/servers.png" alt="Choose your server: the servers found on your network as big cards, and Enter an address"></td>
+    <td><img src="docs/screenshots/profiles.png" alt="Who's watching: the server's users with their pictures, Other, Use your phone"></td>
   </tr>
   <tr>
-    <td align="center">Pick a user of the server…</td>
-    <td align="center">…or sign in with your phone (Quick Connect)</td>
+    <td align="center">Choose your server, found on your network…</td>
+    <td align="center">…then who's watching</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/quick-connect.png" alt="Quick Connect: a six-digit code to enter on a phone"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center">Or sign in with your phone (Quick Connect)</td>
+    <td></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/home.png" alt="Home: a featured show full screen with Watch, and Continue watching along the bottom"></td>
@@ -85,9 +93,18 @@ sign-ins don't move to the sandboxed app. Sign in again once.
   </tr>
 </table>
 
-- **Signing in**: the server's address (one copied from a browser works),
-  then a user from its list, a user name and password typed on the system
-  keyboard, or Quick Connect. Several servers, each with its own user.
+- **Signing in**: servers on your local network are found for you, or
+  type an address (one copied from a browser works). Then pick who's
+  watching: each user of the server shows with their profile picture (or an
+  initial), *Other* takes a user name and password typed on the system
+  keyboard, and *Use your phone* signs in with Quick Connect.
+- **Servers and users**: several servers, several users on each. Rename a
+  server in Account, Server settings, Rename; removing a server signs out
+  all its users. The app reopens on the last server and user, unless you
+  turn on *Ask who's watching at launch* or *Ask which server at launch*.
+  An expired sign-in stays listed with *Sign in again*, and a server that
+  doesn't answer, with nothing cached, shows *Not answering*. A server
+  answering from a new address must be signed in to again.
 - **Home**: the films and shows last added take turns full screen, with
   their backdrop and logo (Watch plays a film, opens a show), above
   *Continue watching*: films and episodes left in the middle, then the

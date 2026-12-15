@@ -1,9 +1,12 @@
 # Art
 
-`jellyfin.svg` (the app's logo, rendered to `ui/jellyfin.png`) and
+`jellyfin-rounded.svg` (the app's logo, rendered to `ui/jellyfin.png`),
 `jellyfin-tile.svg` (the banner, Home's tile, rendered to
-`jellyfin-tile.png`) are adapted from the Jellyfin logo by the Jellyfin
-project (https://github.com/jellyfin/jellyfin-ux), licensed
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes: new
-gradients, light and glow, and a background for the tile.
+`jellyfin-tile.png`) and `jellyfin.svg` (the logo on a square background) are
+adapted from the Jellyfin logo by the Jellyfin project
+(https://github.com/jellyfin/jellyfin-ux), licensed
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes:
+drawn in white on the app's colour, flat, Matte's app style.
 The adaptations are under the same licence.
+
+Regenerate the PNGs with `tools/art.sh`.

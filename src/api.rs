@@ -29,29 +29,11 @@ pub const PAGE: usize = 100;
 /// Seasons of a show, episodes of a season: one request, at most this many.
 const MAX_CHILDREN: usize = 1000;
 
-/// What is kept between boots: where the server is and the access token
-/// it gave. Never the password.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Session {
-    /// This box, for the server's list of devices: random, made once.
-    pub device_id: String,
-    /// "http://nas:8096", without a final slash.
-    pub server: Option<Server>,
-    pub user: Option<User>,
-    /// The other servers set up, each with who is signed in there.
-    #[serde(default)]
-    pub others: Vec<Account>,
-}
-
-/// A server set up, not the one in use.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Account {
-    pub server: Server,
-    pub user: Option<User>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Server {
+    /// The server's own id; empty in sessions saved before it was kept.
+    #[serde(default)]
+    pub id: String,
     pub url: String,
     pub name: String,
 }
@@ -61,6 +43,9 @@ pub struct User {
     pub id: String,
     pub name: String,
     pub token: String,
+    /// The version of the user's picture, if they have one.
+    #[serde(default)]
+    pub image_tag: Option<String>,
 }
 
 /// The token is never printed.
@@ -70,19 +55,16 @@ impl std::fmt::Debug for User {
     }
 }
 
-impl std::fmt::Debug for Session {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Session({:?}, {:?})", self.server, self.user)
-    }
-}
-
 /// A user the server offers on its sign-in screen.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct PublicUser {
+    pub id: String,
     pub name: String,
     #[serde(default)]
     pub has_password: bool,
+    #[serde(default)]
+    pub primary_image_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -596,7 +578,7 @@ impl Api {
             return Err(Error::Network("this isn't a Jellyfin server".into()));
         }
         let name = if i.server_name.is_empty() { "Jellyfin".into() } else { i.server_name };
-        Ok(Server { url, name })
+        Ok(Server { id: i.id, url, name })
     }
 
     pub fn public_users(&self) -> Result<Vec<PublicUser>, Error> {
@@ -652,12 +634,14 @@ impl Api {
         struct AnswerUser {
             id: String,
             name: String,
+            #[serde(default)]
+            primary_image_tag: Option<String>,
         }
         let a: Answer = parse(&self.post(path, body)?)?;
         if !is_id(&a.user.id) || a.access_token.is_empty() {
             return Err(Error::Network("the server's answer makes no sense".into()));
         }
-        Ok(User { id: a.user.id, name: a.user.name, token: a.access_token })
+        Ok(User { id: a.user.id, name: a.user.name, token: a.access_token, image_tag: a.user.primary_image_tag })
     }
 
     /// The server forgets the token.
@@ -877,6 +861,15 @@ impl Api {
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 
+    /// A user's picture, a square of `size` pixels.
+    pub fn avatar(&self, user_id: &str, tag: Option<&str>, size: u32) -> Result<Vec<u8>, Error> {
+        if !is_id(user_id) {
+            return Err(Error::Network("not a user id".into()));
+        }
+        let url = format!("{}/Users/{user_id}/Images/Primary?fillWidth={size}&fillHeight={size}&quality=90{}", self.url, tag_param(tag));
+        self.http.get(&url, &self.headers(), MAX_IMAGE)
+    }
+
     /// The first backdrop, cropped to fill `width` x `height`.
     pub fn backdrop(&self, id: &str, tag: Option<&str>, width: u32, height: u32) -> Result<Vec<u8>, Error> {
         let url = format!("{}/Items/{id}/Images/Backdrop/0?fillWidth={width}&fillHeight={height}&quality=85{}", self.url, tag_param(tag));
@@ -954,7 +947,7 @@ mod tests {
                 let _ = tx.send((first, auth, String::from_utf8(b).unwrap()));
             }
         });
-        let user = User { id: "ab12".into(), name: "Ana".into(), token: "t0k\"en".into() };
+        let user = User { id: "ab12".into(), name: "Ana".into(), token: "t0k\"en".into(), image_tag: None };
         (Api::new(Client::default(), &url, "dev-1", Some(user)), rx)
     }
 
@@ -1003,6 +996,35 @@ mod tests {
         assert!(rx.recv().unwrap().0.starts_with("GET /QuickConnect/Connect?secret=ab12"));
         let (bad, _rx) = server(200, r#"{"Code":"1","Secret":"a&b"}"#);
         assert!(bad.quick_connect().is_err(), "a secret that would change the URL");
+    }
+
+    #[test]
+    fn the_server_keeps_its_id() {
+        let (api, _rx) = server(200, r#"{"Id":"0123456789abcdef0123456789abcdef","ServerName":"Den"}"#);
+        let s = api.server().unwrap();
+        assert_eq!((s.id.as_str(), s.name.as_str()), ("0123456789abcdef0123456789abcdef", "Den"));
+    }
+
+    #[test]
+    fn public_users_have_pictures() {
+        let (api, _rx) = server(200, r#"[{"Name":"Ana","Id":"a1b2","PrimaryImageTag":"t1","HasPassword":true},{"Name":"Bo","Id":"c3"}]"#);
+        let u = api.public_users().unwrap();
+        assert_eq!((u[0].id.as_str(), u[0].primary_image_tag.as_deref()), ("a1b2", Some("t1")));
+        assert_eq!(u[1].primary_image_tag, None);
+    }
+
+    #[test]
+    fn signed_in_users_keep_their_picture_tag() {
+        let (api, _rx) = server(200, r#"{"User":{"Id":"ab12","Name":"Ana","PrimaryImageTag":"t9"},"AccessToken":"tok"}"#);
+        assert_eq!(api.sign_in("Ana", "pw").unwrap().image_tag.as_deref(), Some("t9"));
+    }
+
+    #[test]
+    fn a_user_saved_without_a_picture_loads() {
+        let u: User = serde_json::from_str(r#"{"id":"ab","name":"ana","token":"t"}"#).unwrap();
+        assert_eq!(u.image_tag, None);
+        let s: Server = serde_json::from_str(r#"{"url":"http://x","name":"Den"}"#).unwrap();
+        assert_eq!(s.id, "");
     }
 
     #[test]

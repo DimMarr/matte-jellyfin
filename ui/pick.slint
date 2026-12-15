@@ -1,0 +1,303 @@
+// The pickers: "Choose your server" and "Who's watching?", big cards in one
+// row (src/pick.rs builds them), a line under them OK also acts on.
+
+import { Theme, Icons } from "@matte/theme.slint";
+import { Icon } from "@matte/components.slint";
+
+export struct PickCard {
+    kind: int, // 0 server, 1 user, 2 add, 3 other, 4 phone
+    label: string,
+    detail: string,
+    badge: string,
+    has-picture: bool,
+    picture: image,
+    initial: string,
+    color: color,
+}
+
+// A server, or "Enter an address": 280 x 200.
+component ServerCard {
+    in property <PickCard> card;
+    in property <bool> focused;
+    width: 280px;
+    height: 200px;
+    property <length> grow: root.focused ? 8px : 0px;
+    property <bool> add: root.card.kind == 2;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: Theme.radius-tile;
+        background: root.add ? transparent : Theme.surface-2;
+        border-width: root.add ? 2px : 0px;
+        border-color: Theme.disabled;
+        drop-shadow-offset-y: root.focused ? 16px : 0px;
+        drop-shadow-blur: root.focused ? 36px : 0px;
+        drop-shadow-color: root.focused && !root.add ? #00000099 : transparent;
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
+    }
+    // The app's colour, as on the mockup's cards.
+    if !root.add: Rectangle {
+        x: 20px;
+        y: 20px;
+        width: root.width - 40px;
+        height: 56px;
+        border-radius: Theme.radius-chip;
+        background: @linear-gradient(180deg, #7B5ED6 0%, #5A41AE 100%);
+    }
+    if !root.add: Text {
+        x: 20px;
+        y: 92px;
+        width: root.width - 40px;
+        text: root.card.label;
+        overflow: elide;
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+        font-weight: 700;
+    }
+    if !root.add: Text {
+        x: 20px;
+        y: 128px;
+        width: root.width - 40px;
+        text: root.card.detail;
+        overflow: elide;
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+    }
+    if !root.add && root.card.badge != "": Text {
+        x: 20px;
+        y: 158px;
+        width: root.width - 40px;
+        text: root.card.badge;
+        overflow: elide;
+        color: root.card.badge == "found" ? Theme.accent : Theme.warning;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+        font-weight: 600;
+    }
+    if root.add: Text {
+        y: 44px;
+        width: root.width;
+        text: "+";
+        horizontal-alignment: center;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 64px;
+        font-weight: 300;
+    }
+    if root.add: Text {
+        y: 130px;
+        width: root.width;
+        text: root.card.label;
+        horizontal-alignment: center;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: 500;
+    }
+    if root.focused: Rectangle {
+        x: -root.grow - 6px;
+        y: -root.grow - 6px;
+        width: root.width + 2 * root.grow + 12px;
+        height: root.height + 2 * root.grow + 12px;
+        border-radius: Theme.radius-tile + 6px;
+        border-width: 4px;
+        border-color: Theme.focus;
+    }
+}
+
+// A user, "Other" or "Use your phone": a 160 px circle, the name under it.
+component UserCard {
+    in property <PickCard> card;
+    in property <bool> focused;
+    width: 200px;
+    height: 240px;
+    property <length> size: 160px;
+    property <length> grow: root.focused ? 6px : 0px;
+    property <bool> plain: root.card.kind == 3 || root.card.kind == 4;
+    Rectangle {
+        x: (root.width - root.size) / 2 - root.grow;
+        y: -root.grow;
+        width: root.size + 2 * root.grow;
+        height: self.width;
+        border-radius: self.width / 2;
+        clip: true;
+        background: root.plain ? transparent : root.card.color;
+        border-width: root.plain ? 2px : 0px;
+        border-color: Theme.disabled;
+        animate x, y, width { duration: Theme.focus-move; easing: Theme.ease; }
+        if root.card.has-picture: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.picture;
+            image-fit: cover;
+        }
+        if !root.card.has-picture && root.card.kind == 1: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.card.initial;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 72px;
+            font-weight: 700;
+        }
+        if root.card.kind == 3: Text {
+            width: parent.width;
+            height: parent.height;
+            text: "+";
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 72px;
+            font-weight: 300;
+        }
+        if root.card.kind == 4: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.phone;
+            size: 64px;
+            color: Theme.text-2;
+        }
+    }
+    if root.focused: Rectangle {
+        x: (root.width - root.size) / 2 - root.grow - 10px;
+        y: -root.grow - 10px;
+        width: root.size + 2 * root.grow + 20px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 4px;
+        border-color: Theme.focus;
+    }
+    Text {
+        y: root.size + 28px;
+        width: root.width;
+        text: root.card.label;
+        horizontal-alignment: center;
+        overflow: elide;
+        color: root.focused ? Theme.text : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+        font-weight: root.focused ? 600 : 500;
+    }
+    if root.card.badge != "": Text {
+        y: root.size + 62px;
+        width: root.width;
+        text: root.card.badge;
+        horizontal-alignment: center;
+        overflow: elide;
+        color: Theme.warning;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+        font-weight: 600;
+    }
+}
+
+export component Pick {
+    in property <bool> active;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> footer; // empty: none
+    in property <[PickCard]> cards;
+    in property <int> focused-at; // cards.length: the footer
+    in property <bool> searching;
+    in property <string> error;
+    width: 1920px;
+    height: 1080px;
+
+    // Users are circles; servers are cards.
+    property <bool> users: root.cards.length > 0 && root.cards[0].kind != 0 && root.cards[0].kind != 2;
+    property <length> card-width: root.users ? 200px : 280px;
+    property <length> pitch: root.card-width + 40px;
+    property <length> row-width: root.cards.length * root.pitch - 40px;
+    property <length> room: root.width - 2 * Theme.margin-x;
+    property <int> at: min(root.focused-at, root.cards.length - 1);
+    // Centred; scrolled to keep the focused card on screen when too many.
+    property <length> row-x: root.row-width <= root.room ? (root.width - root.row-width) / 2 : max(Theme.margin-x + root.room - root.row-width, min(Theme.margin-x, root.width / 2 - root.at * root.pitch - root.card-width / 2));
+    property <length> row-y: root.users ? 420px : 440px;
+
+    // A soft light from the top, as on the mockup.
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: -self.height / 2;
+        width: 2400px;
+        height: 2400px;
+        background: @radial-gradient(circle, #2A2333 0%, Theme.ground 65%);
+    }
+
+    Text {
+        y: root.users ? 250px : 220px;
+        width: root.width;
+        text: root.title;
+        horizontal-alignment: center;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 64px;
+        font-weight: 700;
+    }
+    Text {
+        y: 320px;
+        width: root.width;
+        text: root.subtitle != "" ? root.subtitle : root.searching ? "Looking on your network…" : "";
+        horizontal-alignment: center;
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+    }
+
+    for c[i] in root.cards: Rectangle {
+        x: root.row-x + i * root.pitch;
+        y: root.row-y;
+        width: root.card-width;
+        height: root.users ? 240px : 200px;
+        animate x { duration: Theme.row-scroll; easing: Theme.ease; }
+        if !root.users: ServerCard {
+            x: 0;
+            y: 0;
+            card: c;
+            focused: root.active && root.focused-at == i;
+        }
+        if root.users: UserCard {
+            x: 0;
+            y: 0;
+            card: c;
+            focused: root.active && root.focused-at == i;
+        }
+    }
+
+    if root.error != "": Text {
+        x: Theme.margin-x;
+        y: 720px;
+        width: root.room;
+        text: root.error;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        color: Theme.danger;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+    }
+
+    if root.footer != "": Rectangle {
+        property <bool> focused: root.active && root.focused-at == root.cards.length;
+        x: (root.width - self.width) / 2;
+        y: 800px;
+        width: footer-text.preferred-width + 56px;
+        height: 60px;
+        border-radius: 30px;
+        background: self.focused ? Theme.focus : transparent;
+        footer-text := Text {
+            text: root.footer;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: parent.focused ? Theme.ground : Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: parent.focused ? 600 : 500;
+        }
+    }
+}

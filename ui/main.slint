@@ -3,8 +3,9 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { NavEntry, SettingRow } from "@matte/types.slint";
 import { JellyfinScreen, PosterTile, PageButton, HomeHead, HomeCard } from "screen.slint";
+import { Pick, PickCard } from "pick.slint";
 
-export { Icons, NavEntry, SettingRow, PosterTile, PageButton, HomeHead, HomeCard }
+export { Icons, NavEntry, SettingRow, PosterTile, PageButton, HomeHead, HomeCard, PickCard }
 
 export component JellyfinWindow inherits Window {
     preferred-width: 1920px;
@@ -15,12 +16,27 @@ export component JellyfinWindow inherits Window {
     in property <bool> reduce-motion;
     in property <bool> active: true;
     in property <string> back: "TV OS"; // Back leaves for the system's Home; "Home" is a section here
-    in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
+    in property <int> place; // 1 library, 2 page, 3 a list over them, 4 cards to pick
+    // The cards to pick (place 4): servers or users; heading, info and
+    // empty-text are the picker's title, subtitle and error.
+    in property <[PickCard]> pick-cards;
+    in property <string> pick-footer;
+    in property <bool> pick-searching;
     in property <[NavEntry]> sections;
     in property <int> section;
-    in property <int> section-kind; // 0 a library, 1 search, 2 account
+    in property <int> section-kind; // 0 a library, 1 search
     in property <bool> in-content;
     in property <bool> on-bar;
+    in property <bool> on-avatar;
+    // The signed-in user: see browse.slint's. On the Account panel too
+    // (`account`), at its size there.
+    in property <bool> account;
+    in property <image> avatar-picture;
+    in property <bool> avatar-has-picture;
+    in property <string> avatar-initial;
+    in property <color> avatar-color;
+    in property <string> avatar-name;
+    in property <string> avatar-server;
     in property <bool> rail;
     in property <bool> on-rail;
     in property <int> letter;
@@ -73,7 +89,19 @@ export component JellyfinWindow inherits Window {
         Theme.reduce-motion = root.reduce-motion;
     }
 
+    if root.place == 4: Pick {
+        active: root.active;
+        title: root.heading;
+        subtitle: root.info;
+        footer: root.pick-footer;
+        cards: root.pick-cards;
+        focused-at: root.focus-index;
+        searching: root.pick-searching;
+        error: root.empty-text;
+    }
+
     JellyfinScreen {
+        visible: root.place != 4;
         active: root.active;
         back: root.back;
         place: root.place;
@@ -82,6 +110,14 @@ export component JellyfinWindow inherits Window {
         section-kind: root.section-kind;
         in-content: root.in-content;
         on-bar: root.on-bar;
+        on-avatar: root.on-avatar;
+        avatar-picture: root.avatar-picture;
+        avatar-has-picture: root.avatar-has-picture;
+        avatar-initial: root.avatar-initial;
+        avatar-color: root.avatar-color;
+        avatar-name: root.avatar-name;
+        avatar-server: root.avatar-server;
+        account: root.account;
         rail: root.rail;
         on-rail: root.on-rail;
         letter: root.letter;

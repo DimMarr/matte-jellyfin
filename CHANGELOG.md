@@ -6,6 +6,35 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- Servers are found on your local network: "Choose your server" shows
+  them as big cards, with "Enter an address" for any other.
+- "Who's watching?": several users per server, with their profile
+  pictures (or an initial on a colour), "Other" and "Use your phone"
+  (Quick Connect).
+- Servers can be renamed (Account, Server settings, Rename). Removing a
+  server signs out all its users.
+- The app reopens on the last server and user used. Two settings ask at
+  launch instead: "Ask who's watching at launch" and "Ask which server at
+  launch".
+
+### Changed
+
+- New app logo: the original Jellyfin shapes in white on Matte's purple
+  gradient.
+- Account moved to an avatar at the top right of the library.
+- An expired sign-in keeps the user listed with "Sign in again". An
+  unreachable server with nothing cached shows "Choose your server",
+  marked "Not answering".
+
+### Security
+
+- A server answering from a new address must be signed in to again, and
+  saved servers always open their saved address.
+
 ## [0.4.5] - 2026-12-13
 
 ### Changed
