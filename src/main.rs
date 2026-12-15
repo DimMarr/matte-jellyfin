@@ -3362,6 +3362,9 @@ impl Jellyfin {
             audio: None,
             subtitles: None,
             skip: None,
+            audio_stream: None,
+            subtitle_stream: None,
+            subtitle_external: None,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
         self.playing = Some(Playing { api, item, streams, url, session: session::device_id(), started: false, resume_ms, last_ms: at_ms });

@@ -2281,7 +2281,7 @@ dependencies = [
 [[package]]
 name = "matte-api"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=53de13b25a1061cc3468b17dcec07c2fb78e82b7#53de13b25a1061cc3468b17dcec07c2fb78e82b7"
+source = "git+https://github.com/DimMarr/tvos?rev=71ff4a6552728dc85a3382b5ecb8afe8ce78a716#71ff4a6552728dc85a3382b5ecb8afe8ce78a716"
 dependencies = [
  "libc",
  "log",
@@ -2292,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "matte-app-build"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=53de13b25a1061cc3468b17dcec07c2fb78e82b7#53de13b25a1061cc3468b17dcec07c2fb78e82b7"
+source = "git+https://github.com/DimMarr/tvos?rev=71ff4a6552728dc85a3382b5ecb8afe8ce78a716#71ff4a6552728dc85a3382b5ecb8afe8ce78a716"
 dependencies = [
  "slint-build",
 ]
@@ -2300,7 +2300,7 @@ dependencies = [
 [[package]]
 name = "matte-http"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=53de13b25a1061cc3468b17dcec07c2fb78e82b7#53de13b25a1061cc3468b17dcec07c2fb78e82b7"
+source = "git+https://github.com/DimMarr/tvos?rev=71ff4a6552728dc85a3382b5ecb8afe8ce78a716#71ff4a6552728dc85a3382b5ecb8afe8ce78a716"
 dependencies = [
  "aes",
  "cbc",
@@ -2329,7 +2329,7 @@ dependencies = [
 [[package]]
 name = "matte-sdk"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=53de13b25a1061cc3468b17dcec07c2fb78e82b7#53de13b25a1061cc3468b17dcec07c2fb78e82b7"
+source = "git+https://github.com/DimMarr/tvos?rev=71ff4a6552728dc85a3382b5ecb8afe8ce78a716#71ff4a6552728dc85a3382b5ecb8afe8ce78a716"
 dependencies = [
  "libc",
  "log",
@@ -2341,7 +2341,7 @@ dependencies = [
 [[package]]
 name = "matte-storage"
 version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=53de13b25a1061cc3468b17dcec07c2fb78e82b7#53de13b25a1061cc3468b17dcec07c2fb78e82b7"
+source = "git+https://github.com/DimMarr/tvos?rev=71ff4a6552728dc85a3382b5ecb8afe8ce78a716#71ff4a6552728dc85a3382b5ecb8afe8ce78a716"
 dependencies = [
  "libc",
  "log",
