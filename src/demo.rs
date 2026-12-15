@@ -376,6 +376,8 @@ fn episodes(series: &str) -> Vec<Item> {
                 "ParentIndexNumber": 2,
                 "ImageTags": {"Primary": "t"},
                 "RunTimeTicks": HOUR / 2,
+                "PremiereDate": format!("2023-0{}-1{}T00:00:00.0000000Z", 1 + n / 4, n),
+                "Overview": format!("In episode {n}, the caravan reaches another outpost and the crew must decide whom to trust."),
                 "UserData": {"Played": n == 1, "PlaybackPositionTicks": if n == 2 { HOUR / 6 } else { 0 }},
             }))
         })

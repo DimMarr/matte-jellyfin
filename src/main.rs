@@ -904,6 +904,39 @@ fn full_name(i: &Item) -> String {
     }
 }
 
+/// An episode's line under its title: "12 Mar 2024 · 42 min · Watched".
+fn episode_info(e: &Item) -> String {
+    let mut d: Vec<String> = e.air_date().into_iter().collect();
+    d.extend(e.runtime_ms().map(minutes));
+    if e.resume_ms() > 0 {
+        d.extend(e.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(e.resume_ms())))));
+    } else if e.played() {
+        d.push("Watched".into());
+    }
+    d.join(" · ")
+}
+
+/// An episode's label on a season's shelf: "E5 · Name", else its name.
+fn episode_label(e: &Item) -> String {
+    match e.index_number {
+        Some(n) => format!("E{n} · {}", e.name),
+        None => e.name.clone(),
+    }
+}
+
+/// An episode's caption on a season's shelf: runtime (or what is left)
+/// and air date.
+fn episode_caption(e: &Item) -> String {
+    let mut d = Vec::new();
+    match (e.played(), e.resume_ms()) {
+        (_, at) if at > 0 => d.extend(e.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at))))),
+        (true, _) => d.push("Watched".to_string()),
+        _ => d.extend(e.runtime_ms().map(minutes)),
+    }
+    d.extend(e.air_date());
+    d.join(" · ")
+}
+
 /// "2019 · 1 h 32 min · PG · ★ 7.8 · 87%".
 fn details(i: &Item, more: Option<&Details>) -> String {
     let mut d = Vec::new();
@@ -3663,15 +3696,7 @@ impl Jellyfin {
             .map(|c| {
                 let (title, subtitle, picture) = match c.kind {
                     Kind::Episode => {
-                        let title = match c.index_number {
-                            Some(n) => format!("{n}. {}", c.name),
-                            None => c.name.clone(),
-                        };
-                        let subtitle = match (c.played(), c.resume_ms()) {
-                            (_, at) if at > 0 => c.runtime_ms().map(|t| format!("{} left", minutes(t.saturating_sub(at)))).unwrap_or_default(),
-                            (true, _) => "Watched".to_string(),
-                            _ => c.runtime_ms().map(minutes).unwrap_or_default(),
-                        };
+                        let (title, subtitle) = (episode_label(c), episode_caption(c));
                         (title, subtitle, self.episode_still(c))
                     }
                     Kind::Season => {
@@ -4274,6 +4299,14 @@ impl Jellyfin {
                     title = full_name(&p.item);
                     info = if p.cast { "Cast & crew".into() } else { details(&p.item, p.details.as_ref()) };
                     overview = if p.cast { String::new() } else { p.item.overview.clone() };
+                    // On a season's episode: its own title, air date and overview.
+                    let buttons = self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count();
+                    let focused = self.nav.row.checked_sub(buttons).and_then(|c| p.children.get(c));
+                    if let Some(e) = focused.filter(|_| p.item.kind == Kind::Season) {
+                        title = full_name(e);
+                        info = episode_info(e);
+                        overview = e.overview.clone();
+                    }
                     if !p.playable() && p.children.is_empty() {
                         empty = match (&p.error, p.loading) {
                             (Some(e), _) => e.clone(),
@@ -4431,6 +4464,21 @@ mod tests {
         assert_eq!(full_name(&e), "S1 · E2 · Pilot");
         e.kind = Kind::Movie;
         assert_eq!(full_name(&e), "Pilot");
+    }
+
+    #[test]
+    fn episodes_are_labelled_with_number_and_date() {
+        let e: Item = serde_json::from_value(serde_json::json!({
+            "Id": "a", "Name": "Pilot", "Type": "Episode", "IndexNumber": 5, "PremiereDate": "2024-03-12T00:00:00.0000000Z",
+            "RunTimeTicks": 36_000_000_000u64, "UserData": {"PlaybackPositionTicks": 12_000_000_000u64}
+        }))
+        .unwrap();
+        assert_eq!(episode_label(&e), "E5 · Pilot");
+        assert_eq!(episode_caption(&e), "40 min left · 12 Mar 2024");
+        assert_eq!(episode_info(&e), "12 Mar 2024 · 1 h 00 min · 40 min left");
+        let mut special = Item::default();
+        special.name = "Special".into();
+        assert_eq!(episode_label(&special), "Special");
     }
 
     #[test]

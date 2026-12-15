@@ -98,6 +98,8 @@ pub struct Item {
     #[serde(deserialize_with = "or_default")]
     pub overview: String,
     pub production_year: Option<u32>,
+    /// When it first aired or came out (ISO 8601; `fields=PremiereDate`).
+    pub premiere_date: Option<String>,
     pub official_rating: Option<String>,
     pub run_time_ticks: Option<u64>,
     /// Season or episode number.
@@ -283,6 +285,19 @@ impl ChapterInfo {
     }
 }
 
+/// "2024-03-12T00:00:00.0000000Z" as "12 Mar 2024"; None if it isn't a date.
+pub fn short_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let date = iso.get(..10)?;
+    let mut p = date.split('-');
+    let (y, m, d) = (p.next()?.parse::<u32>().ok()?, p.next()?.parse::<usize>().ok()?, p.next()?.parse::<u32>().ok()?);
+    // Jellyfin sends year 1 for "no date".
+    if y < 1900 || !(1..=31).contains(&d) || !(1..=12).contains(&m) {
+        return None;
+    }
+    Some(format!("{d} {} {y}", MONTHS[m - 1]))
+}
+
 /// `null` reads as the default: Jellyfin sends both null and nothing.
 fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
@@ -378,6 +393,11 @@ impl Item {
     /// Episodes not seen yet (series and seasons).
     pub fn unplayed(&self) -> Option<u32> {
         self.user_data.unplayed_item_count
+    }
+
+    /// Its premiere as people write it: "12 Mar 2024".
+    pub fn air_date(&self) -> Option<String> {
+        self.premiere_date.as_deref().and_then(short_date)
     }
 
     pub fn runtime_ms(&self) -> Option<u64> {
@@ -1003,7 +1023,7 @@ impl Api {
     }
 
     pub fn episodes(&self, series: &str, season: &str) -> Result<Items, Error> {
-        self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
+        self.items(&format!("/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview,PremiereDate&enableImageTypes=Primary,Thumb&imageTypeLimit=1&limit={MAX_CHILDREN}", self.user_id()))
     }
 
     /// The episode after `episode` in its show, across seasons; None after
@@ -1412,6 +1432,17 @@ mod tests {
         assert_eq!(api.server().unwrap().name, "Den");
         let (api, _rx) = server(200, "<html>a router</html>");
         assert!(api.server().is_err());
+    }
+
+    #[test]
+    fn dates_are_short() {
+        assert_eq!(short_date("2024-03-12T00:00:00.0000000Z").as_deref(), Some("12 Mar 2024"));
+        assert_eq!(short_date("1999-12-01").as_deref(), Some("1 Dec 1999"));
+        assert_eq!(short_date("0001-01-01T00:00:00Z"), None);
+        assert_eq!(short_date("2024-13-01"), None);
+        assert_eq!(short_date("soon"), None);
+        let i: Item = serde_json::from_str(r#"{"Id":"a","PremiereDate":"2021-07-04T00:00:00Z"}"#).unwrap();
+        assert_eq!(i.air_date().as_deref(), Some("4 Jul 2021"));
     }
 
     #[test]

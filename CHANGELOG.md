@@ -23,6 +23,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the titles by Unwatched, Favorites, 4K, genre and decade, and says how
   many match. The filters are kept for each library, and the letter rail
   follows them. (There is no HDR filter: Jellyfin can't filter by it.)
+- A season's episodes show their still, "E5 · Name", runtime and air date,
+  and the focused one shows its title, air date and overview above.
 
 ## [0.5.0] - 2026-12-15
 
