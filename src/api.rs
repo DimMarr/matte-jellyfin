@@ -147,6 +147,9 @@ struct UserData {
     unplayed_item_count: Option<u32>,
     /// A show's or season's: how much of it was seen.
     played_percentage: Option<f64>,
+    is_favorite: bool,
+    /// When it was last played (ISO 8601, UTC).
+    last_played_date: Option<String>,
 }
 
 /// What the player's About and Chapters show of an item, beyond what
@@ -301,6 +304,19 @@ impl Item {
     /// with an episode seen.
     pub fn started(&self) -> bool {
         self.played() || self.resume_ms() > 0 || self.user_data.played_percentage.is_some_and(|p| p > 0.0)
+    }
+
+    pub fn favorite(&self) -> bool {
+        self.user_data.is_favorite
+    }
+
+    pub fn set_favorite(&mut self, on: bool) {
+        self.user_data.is_favorite = on;
+    }
+
+    /// When it was last played, in seconds since 1970.
+    pub fn last_played_s(&self) -> Option<u64> {
+        self.user_data.last_played_date.as_deref().and_then(crate::unsent::parse_date)
     }
 
     /// Episodes not seen yet (series and seasons).
@@ -589,7 +605,7 @@ impl Api {
         self.http.post(&format!("{}{path}", self.url), &self.headers(), &body.to_string(), MAX_JSON)
     }
 
-    fn user_id(&self) -> &str {
+    pub fn user_id(&self) -> &str {
         self.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default()
     }
 
@@ -764,6 +780,23 @@ impl Api {
     pub fn resume(&self, limit: usize) -> Result<Items, Error> {
         self.items(&format!(
             "/UserItems/Resume?userId={}&mediaTypes=Video&limit={limit}&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
+    /// Films left in the middle, last watched first.
+    pub fn resume_films(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/UserItems/Resume?userId={}&includeItemTypes=Movie&limit={limit}&fields=Overview,SortName&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
+    /// The episodes last played, most recent first: when each show was
+    /// last watched.
+    pub fn played_episodes(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes=Episode&recursive=true&isPlayed=true&sortBy=DatePlayed&sortOrder=Descending&limit={limit}&enableImageTypes=Primary&imageTypeLimit=0",
             self.user_id()
         ))
     }

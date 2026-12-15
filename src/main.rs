@@ -27,6 +27,7 @@ mod playing;
 mod session;
 mod sort;
 mod system;
+mod unsent;
 mod views_cache;
 
 slint::include_modules!();
@@ -541,7 +542,7 @@ struct Jellyfin {
     /// A title was chosen and its details are on their way: a second OK
     /// doesn't start it twice.
     starting: bool,
-    tell: Option<(Sender<Told>, JoinHandle<()>)>,
+    tell: Option<(Sender<Job>, JoinHandle<()>)>,
     /// Counts the next episode down.
     ticker: slint::Timer,
     /// Home's backdrop: the title whose backdrop is wanted, the wait
@@ -851,20 +852,47 @@ fn on_screen(length: u32, scale: f32) -> u32 {
     ((length as f32 * scale).round() as u32).max(1)
 }
 
+/// What the teller's thread is given.
+enum Job {
+    Tell(Told),
+    /// Tell the places kept from earlier, if the server hears now.
+    Flush(Api),
+}
+
 /// What is watched, told to the server in order on a thread of its own.
-fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
-    let (tx, rx) = std::sync::mpsc::channel::<Told>();
+/// A stop that can't be told is kept (`unsent`) and told later.
+fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle<()>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("jellyfin".into()).spawn(move || {
-        for t in rx {
+        for job in rx {
+            let t = match job {
+                Job::Tell(t) => t,
+                Job::Flush(api) => {
+                    flush(&store, &api);
+                    continue;
+                }
+            };
             let tell = || t.api.report(t.what, &t.id, &t.session, t.position_ms, t.paused);
             let mut r = tell();
+            let (server, user) = (t.api.url.clone(), t.api.user_id().to_string());
             if r.is_err() && t.what == Report::Stopped {
-                // The one that keeps the place: try again.
+                // The one that keeps the place: kept at once (the app may be
+                // closing), then tried again.
+                let at = unsent::now();
+                let u =
+                    unsent::Unsent { server: server.clone(), user: user.clone(), id: t.id.clone(), session: t.session.clone(), position_ms: t.position_ms, at };
+                unsent::keep(&store, u);
                 std::thread::sleep(Duration::from_secs(2));
                 r = tell();
+                if r.is_ok() {
+                    unsent::remove(&store, &server, &user, &t.id);
+                }
             }
             match r {
-                Ok(()) => log::info!("jellyfin: told {:?} at {} ms", t.what, t.position_ms),
+                Ok(()) => {
+                    log::info!("jellyfin: told {:?} at {} ms", t.what, t.position_ms);
+                    flush(&store, &t.api);
+                }
                 Err(e) => log::warn!("jellyfin: can't tell the server {:?}: {e}", t.what),
             }
             if t.what == Report::Stopped {
@@ -887,6 +915,34 @@ fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
             None
         }
     }
+}
+
+/// Tell `api`'s server the places it missed, unless the title was played
+/// again since (on another device): the server's is newer then.
+fn flush(store: &matte_storage::LocalStorage, api: &Api) {
+    let kept = unsent::take(store, &api.url, api.user_id(), unsent::now());
+    let mut back = vec![];
+    for (i, u) in kept.iter().enumerate() {
+        match api.item(&u.id) {
+            Ok(item) if item.last_played_s().is_some_and(|s| s > u.at) => log::info!("jellyfin: {} was played since, its old place dropped", u.id),
+            // Gone from the server.
+            Err(Error::Status(404)) => {}
+            Err(e) => {
+                log::info!("jellyfin: places not told yet: {e}");
+                back.extend(kept[i..].iter().cloned());
+                break;
+            }
+            Ok(_) => match api.report(Report::Stopped, &u.id, &u.session, u.position_ms, true) {
+                Ok(()) => log::info!("jellyfin: told a missed stop at {} ms", u.position_ms),
+                Err(e) => {
+                    log::info!("jellyfin: places not told yet: {e}");
+                    back.extend(kept[i..].iter().cloned());
+                    break;
+                }
+            },
+        }
+    }
+    unsent::put_back(store, back);
 }
 
 impl Jellyfin {
@@ -1188,6 +1244,10 @@ impl Jellyfin {
                     }
                     j.set_views(v);
                     j.identify();
+                    // The server answers: the places it missed, if any.
+                    if let Some(api) = j.api() {
+                        j.teller_job(Job::Flush(api));
+                    }
                 }
             },
         );
@@ -2911,11 +2971,15 @@ impl Jellyfin {
             }
         };
         let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), position_ms, paused };
+        self.teller_job(Job::Tell(told));
+    }
+
+    fn teller_job(&mut self, job: Job) {
         if self.tell.is_none() {
-            self.tell = teller();
+            self.tell = teller(self.app.local_storage().clone());
         }
         if let Some((tx, _)) = &self.tell {
-            let _ = tx.send(told);
+            let _ = tx.send(job);
         }
     }
 
