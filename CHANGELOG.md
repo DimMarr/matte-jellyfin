@@ -16,7 +16,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (DTS-HD MA audio)").
 - Files the box can't decode are converted by the server instead of
   refused: the app asks it (`PlaybackInfo`) how to play each title for this
-  box, and plays its HLS stream when the file can't go as it is. The video
+  box, and plays its converted stream when the file can't go as it is. The video
   is copied when the box takes it, so a DTS-HD or TrueHD sound alone is
   converted. The server is told it is a transcode and is asked to stop
   converting when playback ends. Needs transcoding allowed for the user
@@ -46,6 +46,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search finds episodes, people and collections too, besides films and
   shows: one row for each kind that has results (up to 24 of each), with
   an episode's still captioned "Show · S1 · E2". OK opens its page.
+- Films left in the middle are on TV OS's Up next row too, with the
+  episodes, most recently played first, saying how long is left ("42 min
+  left").
+- Where playback stopped is kept when the server couldn't be told (the
+  Wi-Fi dropped at the end of a film), and told at the next start or the
+  next report that goes through, unless the title was played since on
+  another device.
 
 ## [0.5.0] - 2026-12-15
 
