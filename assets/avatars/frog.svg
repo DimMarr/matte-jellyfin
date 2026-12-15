@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C860E0"/>
+      <stop offset="1" stop-color="#A63CC6"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- body -->
+  <ellipse cx="128" cy="270" rx="86" ry="64" fill="#3E9E4A"/>
+  <ellipse cx="128" cy="262" rx="46" ry="44" fill="#C6EC94"/>
+  <!-- head -->
+  <ellipse cx="128" cy="152" rx="90" ry="58" fill="#55C25E"/>
+  <circle cx="88" cy="100" r="33" fill="#55C25E"/>
+  <circle cx="168" cy="100" r="33" fill="#55C25E"/>
+  <path d="M60 176 C80 200 104 210 128 210 C152 210 176 200 196 176 C176 190 152 196 128 196 C104 196 80 190 60 176 Z" fill="#46AE50"/>
+  <!-- eyes -->
+  <circle cx="88" cy="100" r="22" fill="#FFFFFF"/>
+  <circle cx="168" cy="100" r="22" fill="#FFFFFF"/>
+  <circle cx="90" cy="103" r="12" fill="#1E2A1F"/>
+  <circle cx="166" cy="103" r="12" fill="#1E2A1F"/>
+  <circle cx="94" cy="98" r="4" fill="#FFFFFF"/>
+  <circle cx="170" cy="98" r="4" fill="#FFFFFF"/>
+  <!-- spots -->
+  <circle cx="128" cy="124" r="6" fill="#46AE50"/>
+  <circle cx="114" cy="134" r="4" fill="#46AE50"/>
+  <circle cx="142" cy="134" r="4" fill="#46AE50"/>
+  <!-- mouth -->
+  <path d="M82 158 Q128 196 174 158" fill="none" stroke="#24672C" stroke-width="7" stroke-linecap="round"/>
+  <!-- blush -->
+  <ellipse cx="66" cy="162" rx="12" ry="7" fill="#FF9FB8"/>
+  <ellipse cx="190" cy="162" rx="12" ry="7" fill="#FF9FB8"/>
+</svg>

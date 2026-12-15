@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFAE4A"/>
+      <stop offset="1" stop-color="#FF8A1F"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- body and head -->
+  <ellipse cx="128" cy="266" rx="94" ry="70" fill="#23304A"/>
+  <ellipse cx="128" cy="130" rx="82" ry="78" fill="#2C3B5A"/>
+  <!-- belly and face -->
+  <ellipse cx="128" cy="262" rx="56" ry="58" fill="#F4F6FA"/>
+  <ellipse cx="104" cy="140" rx="34" ry="42" fill="#FFFFFF"/>
+  <ellipse cx="152" cy="140" rx="34" ry="42" fill="#FFFFFF"/>
+  <!-- eyes -->
+  <circle cx="104" cy="132" r="12" fill="#1C2438"/>
+  <circle cx="152" cy="132" r="12" fill="#1C2438"/>
+  <circle cx="108" cy="127" r="4.5" fill="#FFFFFF"/>
+  <circle cx="156" cy="127" r="4.5" fill="#FFFFFF"/>
+  <!-- beak -->
+  <path d="M110 156 Q128 146 146 156 Q128 180 110 156 Z" fill="#FFB020"/>
+  <!-- blush -->
+  <ellipse cx="84" cy="164" rx="10" ry="6" fill="#FFB3C6"/>
+  <ellipse cx="172" cy="164" rx="10" ry="6" fill="#FFB3C6"/>
+</svg>

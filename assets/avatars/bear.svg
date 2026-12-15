@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#45D3E6"/>
+      <stop offset="1" stop-color="#1BAEC6"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- body -->
+  <ellipse cx="128" cy="266" rx="86" ry="66" fill="#7A4B2A"/>
+  <!-- ears -->
+  <circle cx="68" cy="82" r="26" fill="#8A5631"/>
+  <circle cx="188" cy="82" r="26" fill="#8A5631"/>
+  <circle cx="68" cy="82" r="13" fill="#E7B48A"/>
+  <circle cx="188" cy="82" r="13" fill="#E7B48A"/>
+  <!-- head -->
+  <ellipse cx="128" cy="138" rx="80" ry="70" fill="#9A6036"/>
+  <path d="M128 68 C172 68 208 100 208 138 C208 172 180 200 140 207 C182 180 184 104 128 68 Z" fill="#8A5631"/>
+  <!-- muzzle -->
+  <ellipse cx="128" cy="166" rx="34" ry="26" fill="#E7C098"/>
+  <ellipse cx="128" cy="154" rx="13" ry="9" fill="#3A2417"/>
+  <path d="M128 162 V172 M116 176 Q122 182 128 172 Q134 182 140 176" fill="none" stroke="#3A2417" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- eyes -->
+  <circle cx="96" cy="124" r="11" fill="#2A1A10"/>
+  <circle cx="160" cy="124" r="11" fill="#2A1A10"/>
+  <circle cx="99" cy="120" r="4" fill="#FFFFFF"/>
+  <circle cx="163" cy="120" r="4" fill="#FFFFFF"/>
+</svg>

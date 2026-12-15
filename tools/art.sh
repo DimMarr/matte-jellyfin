@@ -1,7 +1,7 @@
 #!/bin/sh
 # Render the app's PNGs from assets/*.svg: ui/jellyfin.png (512 px, the
 # in-app logo, from jellyfin-rounded.svg) and jellyfin-tile.png (1280x720,
-# the banner). Uses rsvg-convert when present, else ImageMagick.
+# the banner), plus the profile avatars. Uses rsvg-convert when present, else ImageMagick.
 # Usage: tools/art.sh
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,3 +16,9 @@ render() { # render <svg> <width> <height> <png>
 
 render assets/jellyfin-rounded.svg 512 512 ui/jellyfin.png
 render assets/jellyfin-tile.svg 1280 720 jellyfin-tile.png
+
+# Profile avatars: ui/avatars/<name>.png (256 px) from assets/avatars/*.svg.
+mkdir -p ui/avatars
+for svg in assets/avatars/*.svg; do
+    render "$svg" 256 256 "ui/avatars/$(basename "$svg" .svg).png"
+done
