@@ -2,10 +2,10 @@
 
 import { Theme, Icons } from "@matte/theme.slint";
 import { NavEntry, SettingRow } from "@matte/types.slint";
-import { JellyfinScreen, PosterTile, PageButton, HomeHead, HomeCard } from "screen.slint";
+import { JellyfinScreen, PosterTile, PageButton, PageFacts, HomeHead, HomeCard } from "screen.slint";
 import { Pick, PickCard } from "pick.slint";
 
-export { Icons, NavEntry, SettingRow, PosterTile, PageButton, HomeHead, HomeCard, PickCard }
+export { Icons, NavEntry, SettingRow, PosterTile, PageButton, PageFacts, HomeHead, HomeCard, PickCard }
 
 export component JellyfinWindow inherits Window {
     preferred-width: 1920px;
@@ -79,6 +79,7 @@ export component JellyfinWindow inherits Window {
     in property <bool> on-watch;
     in property <image> backdrop;
     in property <[PageButton]> page-buttons;
+    in property <PageFacts> page-facts;
     in property <[PosterTile]> shelf;
     in property <int> shelf-first;
     in property <int> shelf-kind;
@@ -163,6 +164,7 @@ export component JellyfinWindow inherits Window {
         hero-logo-coming: root.hero-logo-coming;
         on-watch: root.on-watch;
         page-buttons: root.page-buttons;
+        page-facts: root.page-facts;
         shelf: root.shelf;
         shelf-first: root.shelf-first;
         shelf-kind: root.shelf-kind;

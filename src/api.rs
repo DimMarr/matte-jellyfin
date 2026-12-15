@@ -73,6 +73,9 @@ pub enum Kind {
     Series,
     Season,
     Episode,
+    /// Someone of a title's cast or crew: its id names their pictures and,
+    /// as `personIds`, their titles.
+    Person,
     /// A collection of films.
     BoxSet,
     #[default]
@@ -113,6 +116,10 @@ pub struct Item {
     /// Asked for only where shown (`fields=Genres`).
     #[serde(deserialize_with = "or_default")]
     pub genres: Vec<String>,
+    /// A person's: what they did in the title ("Mark S."), as a card says.
+    /// Never sent by the server: made from a `Person`.
+    #[serde(skip)]
+    pub role: String,
     /// A show's seasons (`fields=ChildCount`).
     pub child_count: Option<u32>,
     #[serde(deserialize_with = "or_default")]
@@ -161,13 +168,27 @@ pub struct Details {
     pub genres: Vec<String>,
     /// Out of 10.
     pub community_rating: Option<f32>,
+    /// Out of 100 (the critics' score).
+    pub critic_rating: Option<f32>,
     #[serde(deserialize_with = "or_default")]
     pub people: Vec<Person>,
+    /// The files it is in, usually one.
+    #[serde(deserialize_with = "or_default")]
+    pub media_sources: Vec<MediaSource>,
     #[serde(deserialize_with = "or_default")]
     pub chapters: Vec<ChapterInfo>,
     /// The file's video, audio and subtitle streams.
     #[serde(deserialize_with = "or_default")]
     pub media_streams: Vec<MediaStream>,
+}
+
+/// A file of an item, as far as the page needs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaSource {
+    /// FFmpeg's names for it, commas between: "mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm".
+    #[serde(deserialize_with = "or_default")]
+    pub container: String,
 }
 
 /// One stream of an item's file, as the server describes it.
@@ -199,6 +220,20 @@ pub struct MediaStream {
     /// Given by whoever made it ("SDH").
     #[serde(deserialize_with = "or_default")]
     pub title: String,
+    /// A picture's size in pixels.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Audio channels: 2, 6 (5.1), 8 (7.1).
+    pub channels: Option<u32>,
+    /// "SDR" or "HDR".
+    #[serde(deserialize_with = "or_default")]
+    pub video_range: String,
+    /// "SDR", "HDR10", "HLG", "DOVI", "DOVIWithHDR10"...
+    #[serde(deserialize_with = "or_default")]
+    pub video_range_type: String,
+    /// "None", "DolbyAtmos", "DTSX".
+    #[serde(deserialize_with = "or_default")]
+    pub audio_spatial_format: String,
 }
 
 impl MediaStream {
@@ -220,7 +255,14 @@ impl MediaStream {
 #[serde(rename_all = "PascalCase", default)]
 pub struct Person {
     #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
     pub name: String,
+    /// The character an actor plays.
+    #[serde(deserialize_with = "or_default")]
+    pub role: String,
+    /// The version of their picture, if they have one.
+    pub primary_image_tag: Option<String>,
     /// "Director", "Actor", "Writer"...
     #[serde(rename = "Type", deserialize_with = "or_default")]
     pub kind: String,
@@ -246,6 +288,19 @@ fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d
 }
 
 impl Item {
+    /// A person as a card: their picture is `/Items/{id}/Images/Primary`
+    /// like any item's. `role` is what a card says under the name.
+    pub fn person(p: &Person, role: &str) -> Item {
+        Item {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            kind: Kind::Person,
+            role: role.to_string(),
+            image_tags: ImageTags { primary: p.primary_image_tag.clone().filter(|t| !t.is_empty()), logo: None },
+            ..Default::default()
+        }
+    }
+
     pub fn has_poster(&self) -> bool {
         self.image_tags.primary.is_some()
     }
@@ -922,6 +977,17 @@ impl Api {
     /// Genres, people, chapters and streams of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
         self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
+    }
+
+    /// The films and shows of the server a person is in, newest first.
+    pub fn person_titles(&self, id: &str) -> Result<Items, Error> {
+        if !is_id(id) {
+            return Ok(Items::default());
+        }
+        self.items(&format!(
+            "/Items?userId={}&personIds={id}&recursive=true&includeItemTypes=Movie,Series&sortBy=PremiereDate,SortName&sortOrder=Descending&limit={MAX_CHILDREN}&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1",
+            self.user_id()
+        ))
     }
 
     /// The poster, cropped to fill `width` x `height`. `tag` names the

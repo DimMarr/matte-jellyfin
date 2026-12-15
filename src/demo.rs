@@ -165,6 +165,13 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             }
             pictures(j);
         }
+        // The page in front (a film, an episode or a show) has its details:
+        // genres, who made it, a 4K HDR file with DTS-HD MA audio.
+        "film-demo" => {
+            let Some(p) = j.pages.last_mut() else { return true };
+            p.set_details(details());
+            pictures(j);
+        }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
             let show = j.pages.first().map(|p| p.item.name.clone()).unwrap_or_default();
@@ -172,6 +179,8 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             p.loading = false;
             p.children = match p.item.kind {
                 crate::api::Kind::Series => seasons(&p.item.id),
+                // A person's: their films, as the server would list them.
+                crate::api::Kind::Person => films().into_iter().rev().take(6).collect(),
                 _ => episodes(&show),
             };
             // The show is picked up where it was left: S2 · E2, halfway.
@@ -272,6 +281,34 @@ fn shows() -> Vec<Item> {
             }))
         })
         .collect()
+}
+
+/// What the server says of a film: a 4K HDR10 file in Matroska, with
+/// DTS-HD MA audio the box can't decode.
+fn details() -> crate::api::Details {
+    serde_json::from_value(serde_json::json!({
+        "Genres": ["Science Fiction", "Drama", "Adventure"],
+        "CommunityRating": 7.84,
+        "CriticRating": 83,
+        "People": [
+            {"Id": "a001", "Name": "Timothée Chalamet", "Type": "Actor", "Role": "Paul Atreides", "PrimaryImageTag": "p"},
+            {"Id": "a002", "Name": "Zendaya", "Type": "Actor", "Role": "Chani", "PrimaryImageTag": "p"},
+            {"Id": "a003", "Name": "Rebecca Ferguson", "Type": "Actor", "Role": "Lady Jessica", "PrimaryImageTag": "p"},
+            {"Id": "a004", "Name": "Oscar Isaac", "Type": "Actor", "Role": "Duke Leto Atreides"},
+            {"Id": "a005", "Name": "Josh Brolin", "Type": "Actor", "Role": "Gurney Halleck", "PrimaryImageTag": "p"},
+            {"Id": "a006", "Name": "Denis Villeneuve", "Type": "Director", "PrimaryImageTag": "p"},
+            {"Id": "a007", "Name": "Jon Spaihts", "Type": "Writer"},
+        ],
+        "MediaSources": [{"Container": "matroska,webm"}],
+        "MediaStreams": [
+            {"Type": "Video", "Codec": "hevc", "Profile": "Main 10", "IsDefault": true, "Width": 3840, "Height": 2160, "VideoRange": "HDR", "VideoRangeType": "HDR10"},
+            {"Type": "Audio", "Codec": "dts", "Profile": "DTS-HD MA", "IsDefault": true, "Language": "eng", "Channels": 8},
+            {"Type": "Audio", "Codec": "ac3", "Language": "fre", "Channels": 6},
+            {"Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
+            {"Type": "Subtitle", "Codec": "subrip", "Language": "fre"},
+        ],
+    }))
+    .expect("made-up details")
 }
 
 fn seasons(series: &str) -> Vec<Item> {

@@ -11,6 +11,7 @@
 
 mod api;
 mod avatars;
+mod decode;
 mod demo;
 mod discovery;
 mod featured;
@@ -27,18 +28,19 @@ mod playing;
 mod session;
 mod sort;
 mod system;
+mod title;
 mod unsent;
 mod views_cache;
 
 slint::include_modules!();
 
-use api::{Account, Api, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
+use api::{Account, Api, Details, Item, Items, Kind, PublicUser, Report, Server, User, View, ViewKind};
 use discovery::Found;
 use matte_http::{Client, Error};
 use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SEARCH};
 use pictures::{Decoded, Failures, Pic, Wanted, Workers};
 use session::{Launch, Session};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -196,6 +198,12 @@ struct Page {
     next: Next,
     /// How far its shelf is scrolled, kept while a page is over it.
     shelf_scroll: f32,
+    /// Genres, people and streams, once the server said (a film, an
+    /// episode or a show).
+    details: Option<Details>,
+    /// Not the title's own page but its cast and crew, opened from a
+    /// show's: `children` are the people.
+    cast: bool,
 }
 
 /// What a show's first button plays, as far as the server said.
@@ -231,11 +239,32 @@ enum Act {
     /// Mark it watched (true) or unwatched.
     Mark(bool),
     Retry,
-    /// Open the season or episode.
+    /// Open the season, episode, film or person.
     Child(usize),
+    /// A show's cast and crew, on a page of their own.
+    Cast,
 }
 
 impl Page {
+    /// A film's or an episode's shelf is its cast.
+    fn set_details(&mut self, d: Details) {
+        if self.playable() {
+            self.children = title::cast(&d.people);
+        }
+        self.details = Some(d);
+    }
+
+    /// A page of people (a film's, or a show's cast): its shelf is photos.
+    fn of_people(&self) -> bool {
+        !self.children.is_empty() && self.children.iter().all(|c| c.kind == Kind::Person)
+    }
+
+    /// Why the file may not play on this box, for under Play.
+    fn cannot_play(&self) -> Option<String> {
+        let d = self.details.as_ref().filter(|_| self.playable())?;
+        decode::cannot_play(d.media_sources.first().map(|s| s.container.as_str()).unwrap_or_default(), &d.media_streams)
+    }
+
     fn playable(&self) -> bool {
         matches!(self.item.kind, Kind::Movie | Kind::Episode)
     }
@@ -826,8 +855,8 @@ fn full_name(i: &Item) -> String {
     }
 }
 
-/// "2019 · 1 h 32 min · PG".
-fn details(i: &Item) -> String {
+/// "2019 · 1 h 32 min · PG · ★ 7.8 · 87%".
+fn details(i: &Item, more: Option<&Details>) -> String {
     let mut d = Vec::new();
     if i.kind == Kind::Episode && !i.series_name.is_empty() {
         d.push(i.series_name.clone());
@@ -837,6 +866,9 @@ fn details(i: &Item) -> String {
         d.extend(i.runtime_ms().map(minutes));
     }
     d.extend(i.official_rating.clone().filter(|r| !r.is_empty()));
+    if let Some(more) = more {
+        d.extend(title::ratings(more));
+    }
     if let Some(n) = i.unplayed().filter(|n| *n > 0) {
         let what = if i.kind == Kind::BoxSet { "title" } else { "episode" };
         d.push(format!("{} to watch", plural(n, what)));
@@ -2310,6 +2342,9 @@ impl Jellyfin {
         let Some(p) = self.pages.last() else { return vec![] };
         let row = |l: &str, v: &str, d: &str, icon| Row { label: l.into(), value: v.into(), description: d.into(), icon, ..Default::default() };
         let mut rows = Vec::new();
+        if p.cast {
+            return p.children.iter().enumerate().map(|(i, c)| (row(&c.name, &c.role, "", "folder"), Act::Child(i))).collect();
+        }
         if p.playable() {
             let at = p.item.resume_ms();
             if at > 0 {
@@ -2368,8 +2403,11 @@ impl Jellyfin {
             if seen {
                 rows.push((row("Mark as unwatched", "", "Every episode", "restart"), Act::Mark(false)));
             }
+            if p.item.kind == Kind::Series && p.details.as_ref().is_some_and(|d| !title::cast(&d.people).is_empty()) {
+                rows.push((row("Cast & crew", "", "", ""), Act::Cast));
+            }
         }
-        if p.playable() {
+        if p.playable() && p.children.is_empty() {
             return rows;
         }
         if p.error.is_some() && p.children.is_empty() {
@@ -2378,6 +2416,7 @@ impl Jellyfin {
         }
         rows.extend(p.children.iter().enumerate().map(|(i, c)| {
             let value = match (c.kind, c.played(), c.resume_ms()) {
+                (Kind::Person, ..) => c.role.clone(),
                 (Kind::Season, true, _) | (_, true, 0) => "Watched".to_string(),
                 (Kind::Season, ..) => c.unplayed().map(|n| format!("{n} to watch")).unwrap_or_default(),
                 (_, _, at) if at > 0 => format!("At {}", fmt_duration(at)),
@@ -2741,9 +2780,12 @@ impl Jellyfin {
 
     /// The page of `item`, its seasons or episodes loading.
     fn open(&mut self, item: Item, series: String) {
-        let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet);
+        let loading = matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person);
         let show = item.kind == Kind::Series;
-        self.pages.push(Page { item, series, children: vec![], loading, error: None, next: Next::Loading, shelf_scroll: 0.0 });
+        let id = item.id.clone();
+        let described = matches!(item.kind, Kind::Movie | Kind::Episode | Kind::Series);
+        let page = Page { item, series, children: vec![], loading, error: None, next: Next::Loading, shelf_scroll: 0.0, details: None, cast: false };
+        self.pages.push(page);
         self.nav.push();
         self.scroll = 0.0;
         if loading {
@@ -2752,6 +2794,47 @@ impl Jellyfin {
         if show {
             self.load_targets();
         }
+        if described {
+            self.load_details(id);
+        }
+    }
+
+    /// What the page of `id` says beyond the lists' answers: genres, who
+    /// made it, its file's streams. Best effort: the page does without.
+    fn load_details(&mut self, id: String) {
+        let of = id.clone();
+        self.ask(
+            move |api| api.details(&id),
+            move |j, r| match r {
+                Ok(d) => {
+                    for p in j.pages.iter_mut().filter(|p| p.item.id == of && !p.cast) {
+                        p.set_details(d.clone());
+                    }
+                }
+                Err(e) => log::info!("jellyfin: no details for {of}: {}", explain(&e)),
+            },
+        );
+    }
+
+    /// The cast and crew of the show in front, on a page over it.
+    fn open_cast(&mut self) {
+        let Some(p) = self.pages.last() else { return };
+        let Some(d) = p.details.as_ref() else { return };
+        let children = title::cast(&d.people);
+        let page = Page {
+            item: p.item.clone(),
+            series: p.series.clone(),
+            children,
+            loading: false,
+            error: None,
+            next: Next::Nothing,
+            shelf_scroll: 0.0,
+            details: None,
+            cast: true,
+        };
+        self.pages.push(page);
+        self.nav.push();
+        self.scroll = 0.0;
     }
 
     /// The seasons or episodes of the page in front.
@@ -2764,7 +2847,7 @@ impl Jellyfin {
     /// The seasons or episodes of page `i`, again: what is shown stays
     /// until they come.
     fn load_children_at(&mut self, i: usize) {
-        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet)) else { return };
+        let Some(p) = self.pages.get_mut(i).filter(|p| matches!(p.item.kind, Kind::Series | Kind::Season | Kind::BoxSet | Kind::Person) && !p.cast) else { return };
         p.loading = true;
         p.error = None;
         let (id, kind, series) = (p.item.id.clone(), p.item.kind, p.series.clone());
@@ -2773,6 +2856,7 @@ impl Jellyfin {
             move |api| match kind {
                 Kind::Series => api.seasons(&id),
                 Kind::BoxSet => api.collection(&id),
+                Kind::Person => api.person_titles(&id),
                 _ => api.episodes(&series, &id),
             },
             move |j, r| {
@@ -2796,6 +2880,7 @@ impl Jellyfin {
             Act::RetryTarget => self.load_targets(),
             Act::Play(item, at) => self.play(item, at),
             Act::Retry => self.load_children(),
+            Act::Cast => self.open_cast(),
             // A show or a season: every episode of it, asked first.
             Act::Mark(watched) if matches!(p.item.kind, Kind::Series | Kind::Season) => self.open_over(Over::Ask(Question::Mark(watched))),
             Act::Mark(watched) => {
@@ -2806,7 +2891,7 @@ impl Jellyfin {
                 let Some(c) = p.children.get(c).cloned() else { return };
                 match c.kind {
                     // An episode's page: play it, or mark it.
-                    Kind::Season | Kind::Episode | Kind::Movie => self.open(c, series),
+                    Kind::Season | Kind::Episode | Kind::Movie | Kind::Series | Kind::Person => self.open(c, series),
                     _ => self.app.flash("Matte can't open this", Tone::Info),
                 }
             }
@@ -2872,7 +2957,7 @@ impl Jellyfin {
 
     /// What the first button of each show open plays.
     fn load_targets(&mut self) {
-        let shows: Vec<String> = self.pages.iter().filter(|p| p.item.kind == Kind::Series).map(|p| p.item.id.clone()).collect();
+        let shows: Vec<String> = self.pages.iter().filter(|p| p.item.kind == Kind::Series && !p.cast).map(|p| p.item.id.clone()).collect();
         for id in shows {
             let of = id.clone();
             let all_seen = self.pages.iter().find(|p| p.item.id == id).is_some_and(|p| p.item.played());
@@ -3093,6 +3178,8 @@ impl Jellyfin {
         self.scroll = 0.0;
         if let Some(p) = self.pages.last_mut().filter(|p| p.item.id == n.after) {
             p.item = n.item.clone();
+            (p.details, p.children) = (None, vec![]);
+            self.load_details(n.item.id.clone());
         }
         // Into the next season: the season under the page becomes it too.
         let below = self.pages.len().checked_sub(2).and_then(|i| self.pages.get(i));
@@ -3250,11 +3337,14 @@ impl Jellyfin {
     fn sync_page(&mut self, ui: &JellyfinWindow) {
         // Without a backdrop of its own, a season or an episode shows its
         // show's; and the same for a poster.
-        let backdrop = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.backdrop_id().is_some());
+        // A person's page has their picture, not the film's behind it.
+        let own = self.pages.last().is_some_and(|p| p.item.kind == Kind::Person);
+        let chain: Vec<Item> = self.pages.iter().rev().take(if own { 1 } else { usize::MAX }).map(|p| p.item.clone()).collect();
+        let backdrop = chain.iter().find(|i| i.backdrop_id().is_some()).cloned();
         let backdrop = backdrop.and_then(|i| self.page_backdrop(&i));
         ui.set_has_backdrop(backdrop.is_some());
         ui.set_backdrop(backdrop.unwrap_or_default());
-        let poster = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
+        let poster = chain.iter().find(|i| i.has_poster()).cloned();
         let poster = poster.and_then(|i| self.page_poster(&i));
         ui.set_has_poster(poster.is_some());
         ui.set_poster(poster.unwrap_or_default());
@@ -3281,6 +3371,8 @@ impl Jellyfin {
 
         let Some(p) = self.pages.last() else { return };
         let (kind, title) = match p.item.kind {
+            _ if p.of_people() => (3, "Cast & crew"),
+            Kind::Person => (1, "On this server"),
             Kind::Series => (1, "Seasons"),
             Kind::Season => (2, "Episodes"),
             Kind::BoxSet if p.children.iter().all(|c| c.kind == Kind::Movie) => (1, "Films"),
@@ -3335,6 +3427,7 @@ impl Jellyfin {
                         let picture = if c.has_poster() { self.poster(c) } else { self.poster(&show) };
                         (c.name.clone(), subtitle, picture)
                     }
+                    Kind::Person => (c.name.clone(), c.role.clone(), self.poster(c)),
                     _ => {
                         let subtitle = c.production_year.map(|y| y.to_string()).unwrap_or_default();
                         (c.name.clone(), subtitle, self.poster(&c.poster_item()))
@@ -3354,6 +3447,19 @@ impl Jellyfin {
             .collect();
         update_model(&self.m_shelf, tiles);
         update_model(&self.m_rows, Vec::new());
+        let facts = match self.pages.last().filter(|p| !p.cast) {
+            Some(p) => {
+                let d = p.details.as_ref();
+                PageFacts {
+                    facts: d.map(title::facts).unwrap_or_default().into(),
+                    badges: ModelRc::new(VecModel::from(d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>())),
+                    tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
+                    warning: p.cannot_play().map(|w| format!("May not play on this box: {w}")).unwrap_or_default().into(),
+                }
+            }
+            None => PageFacts::default(),
+        };
+        ui.set_page_facts(facts);
         ui.set_shelf_kind(kind);
         ui.set_shelf_title(title.into());
         ui.set_shelf_first(first as i32);
@@ -3670,7 +3776,7 @@ impl Jellyfin {
                 d.extend(i.runtime_ms().map(minutes));
                 (i.series_name.clone(), d.join(" · "))
             }
-            _ => (i.name.clone(), details(&i)),
+            _ => (i.name.clone(), details(&i, None)),
         };
         if let (at, Some(t)) = (i.resume_ms(), i.runtime_ms()) {
             if at > 0 {
@@ -3866,12 +3972,13 @@ impl Jellyfin {
             Place::Page => {
                 if let Some(p) = self.pages.last() {
                     title = full_name(&p.item);
-                    info = details(&p.item);
-                    overview = p.item.overview.clone();
+                    info = if p.cast { "Cast & crew".into() } else { details(&p.item, p.details.as_ref()) };
+                    overview = if p.cast { String::new() } else { p.item.overview.clone() };
                     if !p.playable() && p.children.is_empty() {
                         empty = match (&p.error, p.loading) {
                             (Some(e), _) => e.clone(),
                             (None, true) => "Loading…".into(),
+                            _ if p.item.kind == Kind::Person => "None of their films or shows is on this server.".into(),
                             _ => "Nothing to watch here.".into(),
                         };
                     }

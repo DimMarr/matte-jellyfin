@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A title's page says more: its rating, the community's score and the
+  critics', its genres and director, labels for the file (4K, HDR10,
+  Dolby Vision, 5.1, Atmos) and the languages of its audio and subtitles.
+- A film or episode whose file has audio or video the box can't decode
+  says so under Play ("May not play on this box: DTS-HD MA audio").
+- The cast and crew of a film or an episode, as photos under its buttons;
+  a show has a "Cast & crew" button. OK on a person opens their films and
+  shows on the server.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
