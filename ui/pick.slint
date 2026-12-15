@@ -1,11 +1,11 @@
-// The pickers: "Choose your server" and "Who's watching?", big cards in one
-// row (src/pick.rs builds them), a line under them OK also acts on.
+// The pickers: "Choose your server", "Who's watching?" and "Choose a
+// picture", big cards in one row or a grid (src/pick.rs builds them), a
+// button and a line under them OK also acts on.
 
-import { Theme, Icons } from "@matte/theme.slint";
-import { Icon } from "@matte/components.slint";
+import { Theme } from "@matte/theme.slint";
 
 export struct PickCard {
-    kind: int, // 0 server, 1 user, 2 add, 3 other, 4 phone
+    kind: int, // 0 server, 1 user, 2 add, 3 other, 4 a picture of the bank
     label: string,
     detail: string,
     badge: string,
@@ -109,7 +109,7 @@ component ServerCard {
     }
 }
 
-// A user, "Other" or "Use your phone": a 160 px circle, the name under it.
+// A user, "Other" or a picture to choose: a 160 px circle, the name under it.
 component UserCard {
     in property <PickCard> card;
     in property <bool> focused;
@@ -117,7 +117,7 @@ component UserCard {
     height: 240px;
     property <length> size: 160px;
     property <length> grow: root.focused ? 6px : 0px;
-    property <bool> plain: root.card.kind == 3 || root.card.kind == 4;
+    property <bool> plain: root.card.kind == 3;
     Rectangle {
         x: (root.width - root.size) / 2 - root.grow;
         y: -root.grow;
@@ -156,13 +156,6 @@ component UserCard {
             font-family: Theme.ui-font;
             font-size: 72px;
             font-weight: 300;
-        }
-        if root.card.kind == 4: Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            data: Icons.phone;
-            size: 64px;
-            color: Theme.text-2;
         }
     }
     if root.focused: Rectangle {
@@ -203,8 +196,11 @@ export component Pick {
     in property <string> title;
     in property <string> subtitle;
     in property <string> footer; // empty: none
+    in property <string> button; // empty: none
+    in property <string> caption; // under the button
+    in property <int> columns; // 0: one row
     in property <[PickCard]> cards;
-    in property <int> focused-at; // cards.length: the footer
+    in property <int> focused-at; // cards.length: the button, or the footer
     in property <bool> searching;
     in property <string> error;
     width: 1920px;
@@ -220,6 +216,14 @@ export component Pick {
     // Centred; scrolled to keep the focused card on screen when too many.
     property <length> row-x: root.row-width <= root.room ? (root.width - root.row-width) / 2 : max(Theme.margin-x + root.room - root.row-width, min(Theme.margin-x, root.width / 2 - root.at * root.pitch - root.card-width / 2));
     property <length> row-y: root.users ? 420px : 440px;
+    // A grid: cards side by side, rows under one another.
+    property <bool> grid: root.columns > 0;
+    property <length> grid-x: (root.width - root.columns * root.card-width) / 2;
+    property <length> grid-y: 300px;
+    property <length> grid-pitch: 220px;
+    property <int> grid-rows: root.grid ? ceil(root.cards.length / root.columns) : 0;
+    property <length> button-y: root.grid ? root.grid-y + root.grid-rows * root.grid-pitch + 40px : 700px;
+    property <int> footer-at: root.cards.length + (root.button != "" ? 1 : 0);
 
     // A soft light from the top, as on the mockup.
     Rectangle {
@@ -231,7 +235,7 @@ export component Pick {
     }
 
     Text {
-        y: root.users ? 250px : 220px;
+        y: root.grid ? 110px : root.users ? 250px : 220px;
         width: root.width;
         text: root.title;
         horizontal-alignment: center;
@@ -241,7 +245,7 @@ export component Pick {
         font-weight: 700;
     }
     Text {
-        y: 320px;
+        y: root.grid ? 190px : 320px;
         width: root.width;
         text: root.subtitle != "" ? root.subtitle : root.searching ? "Looking on your network…" : "";
         horizontal-alignment: center;
@@ -251,8 +255,8 @@ export component Pick {
     }
 
     for c[i] in root.cards: Rectangle {
-        x: root.row-x + i * root.pitch;
-        y: root.row-y;
+        x: root.grid ? root.grid-x + mod(i, root.columns) * root.card-width : root.row-x + i * root.pitch;
+        y: root.grid ? root.grid-y + floor(i / root.columns) * root.grid-pitch : root.row-y;
         width: root.card-width;
         height: root.users ? 240px : 200px;
         animate x { duration: Theme.row-scroll; easing: Theme.ease; }
@@ -270,9 +274,40 @@ export component Pick {
         }
     }
 
+    // Quick Connect, or removing one's picture: a pill like the footer's,
+    // a line under it.
+    if root.button != "": Rectangle {
+        property <bool> focused: root.active && root.focused-at == root.cards.length;
+        x: (root.width - self.width) / 2;
+        y: root.button-y;
+        width: button-text.preferred-width + 64px;
+        height: 64px;
+        border-radius: 32px;
+        background: self.focused ? Theme.focus : Theme.surface-2;
+        button-text := Text {
+            text: root.button;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: parent.focused ? Theme.ground : Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
+        }
+    }
+    if root.button != "" && root.caption != "": Text {
+        x: Theme.margin-x;
+        y: root.button-y + 84px;
+        width: root.room;
+        text: root.caption;
+        horizontal-alignment: center;
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+    }
+
     if root.error != "": Text {
         x: Theme.margin-x;
-        y: 720px;
+        y: root.button != "" ? 840px : 720px;
         width: root.room;
         text: root.error;
         horizontal-alignment: center;
@@ -283,9 +318,9 @@ export component Pick {
     }
 
     if root.footer != "": Rectangle {
-        property <bool> focused: root.active && root.focused-at == root.cards.length;
+        property <bool> focused: root.active && root.focused-at == root.footer-at;
         x: (root.width - self.width) / 2;
-        y: 800px;
+        y: root.button != "" ? 920px : 800px;
         width: footer-text.preferred-width + 56px;
         height: 60px;
         border-radius: 30px;

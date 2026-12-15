@@ -263,6 +263,18 @@ impl Session {
         changed
     }
 
+    /// The picture of `user_id`, on the server in use, is now `tag`'s.
+    /// Whether it changed.
+    pub fn set_picture(&mut self, user_id: &str, tag: Option<String>) -> bool {
+        match self.server_mut().and_then(|s| s.users.iter_mut().find(|u| u.id == user_id)) {
+            Some(u) if u.image_tag != tag => {
+                u.image_tag = tag;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `dup`, saved at the address server `i` now has, folds into it. Its
     /// users were signed in at that address: they keep their tokens.
     fn merge(&mut self, i: usize, dup: SavedServer) {
@@ -560,6 +572,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_picture_is_kept() {
+        let mut s = empty();
+        s.add_server(srv("a", "http://a"));
+        s.signed_in(user("u1", "ana"));
+        assert!(s.set_picture("u1", Some("t2".into())));
+        assert_eq!(s.user().unwrap().image_tag.as_deref(), Some("t2"));
+        assert!(!s.set_picture("u1", Some("t2".into())), "the same");
+        assert!(s.set_picture("u1", None), "removed");
+        assert_eq!(s.user().unwrap().image_tag, None);
+        assert!(!s.set_picture("u9", Some("t".into())), "nobody of that id");
+    }
+
+    #[test]
     fn rename_and_reset() {
         let mut s = empty();
         s.add_server(srv("A", "a"));
@@ -606,7 +631,7 @@ mod tests {
         s.signed_in(user("u2", "leo"));
         assert_eq!(on_refused(&mut s, "u2"), Launch::PickUser);
         assert!(s.user().is_none());
-        let cards = crate::pick::user_cards(s.server().unwrap(), &[], false);
+        let cards = crate::pick::user_cards(s.server().unwrap(), &[]);
         let leo = cards.iter().find(|c| c.label == "leo").unwrap();
         assert_eq!(leo.badge, "Sign in again");
         assert_eq!(cards.iter().find(|c| c.label == "ana").unwrap().badge, "");

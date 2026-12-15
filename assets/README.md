@@ -9,4 +9,8 @@ adapted from the Jellyfin logo by the Jellyfin project
 drawn in white on the app's colour, flat, Matte's app style.
 The adaptations are under the same licence.
 
+`avatars/*.svg` (the profile pictures viewers can pick, rendered to
+`ui/avatars/*.png`) are original drawings made for this project, under the
+same licence as the repository.
+
 Regenerate the PNGs with `tools/art.sh`.

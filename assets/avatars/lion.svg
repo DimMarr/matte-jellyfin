@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F06FC8"/>
+      <stop offset="1" stop-color="#D13FA8"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- body -->
+  <ellipse cx="128" cy="272" rx="80" ry="62" fill="#E39A34"/>
+  <!-- mane -->
+  <g fill="#C2562A">
+    <circle cx="128" cy="132" r="82"/>
+    <circle cx="200" cy="132" r="32"/>
+    <circle cx="186" cy="174" r="32"/>
+    <circle cx="150" cy="201" r="32"/>
+    <circle cx="106" cy="201" r="32"/>
+    <circle cx="70" cy="174" r="32"/>
+    <circle cx="56" cy="132" r="32"/>
+    <circle cx="70" cy="90" r="32"/>
+    <circle cx="106" cy="64" r="32"/>
+    <circle cx="150" cy="64" r="32"/>
+    <circle cx="186" cy="90" r="32"/>
+  </g>
+  <path d="M128 50 C176 50 214 88 214 132 C214 176 176 214 128 214 C160 196 196 150 128 50 Z" fill="#A8461F" opacity="0.45"/>
+  <!-- ears -->
+  <circle cx="84" cy="88" r="17" fill="#F6BE4F"/>
+  <circle cx="172" cy="88" r="17" fill="#F6BE4F"/>
+  <circle cx="84" cy="88" r="8" fill="#C2562A"/>
+  <circle cx="172" cy="88" r="8" fill="#C2562A"/>
+  <!-- face -->
+  <ellipse cx="128" cy="138" rx="60" ry="58" fill="#F6BE4F"/>
+  <ellipse cx="115" cy="164" rx="17" ry="13" fill="#FFE6B0"/>
+  <ellipse cx="141" cy="164" rx="17" ry="13" fill="#FFE6B0"/>
+  <path d="M117 148 H139 Q128 162 117 148 Z" fill="#6B3A22" stroke="#6B3A22" stroke-width="4" stroke-linejoin="round"/>
+  <!-- eyes -->
+  <circle cx="104" cy="128" r="10" fill="#2E1A10"/>
+  <circle cx="152" cy="128" r="10" fill="#2E1A10"/>
+  <circle cx="107" cy="124" r="3.5" fill="#FFFFFF"/>
+  <circle cx="155" cy="124" r="3.5" fill="#FFFFFF"/>
+</svg>

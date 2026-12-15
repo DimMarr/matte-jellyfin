@@ -17,6 +17,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.session.add_server(server());
             j.users = vec![user("Ana", true), user("Leo", false)];
             j.codes = true;
+            j.users_known = true;
             j.nav.reset();
         }
         // "Choose your server": two saved (the first also found on the
@@ -41,8 +42,21 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.codes = true;
             let (w, h) = crate::AVATAR;
             j.posters.insert(format!("u-ana#avatar@{w}x{h}"), Some(avatar(crate::AVATAR)));
+            j.users_known = true;
             j.nav.reset();
         }
+        // "Who's watching?" before the server has answered.
+        "users-loading-demo" => j.users_known = false,
+        // A server that takes no codes.
+        "no-codes-demo" => j.codes = false,
+        // The signed-in user may change their picture (the server said so
+        // when they came in use).
+        "account-demo" => {
+            let tag = j.session.user().and_then(|u| u.image_tag.clone());
+            j.account_known(crate::Account { image_tag: tag, may_change_picture: true });
+        }
+        // The panel is open: the server's answer comes only now.
+        "late-account-demo" => j.account_known(crate::Account { image_tag: None, may_change_picture: true }),
         // Ana and Leo signed in, Leo last, then a new start: asked who is
         // watching, or not.
         "ask-demo" | "reopen-demo" => {
@@ -64,7 +78,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         }
         // The server in use doesn't answer when its libraries are asked for.
         "unreachable-demo" => j.views_failed(matte_http::Error::Network("connection refused".into())),
-        // "Use your phone": the code to enter there.
+        // Quick Connect: the code to enter on a phone.
         "code-demo" => {
             j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));
         }

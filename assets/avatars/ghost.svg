@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16707B"/>
+      <stop offset="1" stop-color="#0B444F"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- stars -->
+  <g fill="#FFFFFF" opacity="0.7">
+    <circle cx="44" cy="52" r="2.5"/>
+    <circle cx="212" cy="44" r="2"/>
+    <circle cx="224" cy="150" r="2"/>
+    <circle cx="30" cy="166" r="2"/>
+  </g>
+  <!-- shadow -->
+  <ellipse cx="128" cy="236" rx="54" ry="9" fill="#06262D" opacity="0.5"/>
+  <!-- ghost -->
+  <path d="M56 212 V126 C56 82 88 50 128 50 C168 50 200 82 200 126 V212 Q188 228 176 212 Q164 196 152 212 Q140 228 128 212 Q116 196 104 212 Q92 228 80 212 Q68 196 56 212 Z" fill="#FFFFFF"/>
+  <path d="M128 50 C168 50 200 82 200 126 V212 Q188 228 176 212 Q170 204 164 204 C180 170 186 92 128 50 Z" fill="#E3E8F5"/>
+  <!-- arms -->
+  <path d="M56 150 C42 152 36 140 40 132 C46 136 52 138 56 136 Z" fill="#FFFFFF"/>
+  <path d="M200 150 C214 152 220 140 216 132 C210 136 204 138 200 136 Z" fill="#E3E8F5"/>
+  <!-- face -->
+  <ellipse cx="104" cy="122" rx="12" ry="17" fill="#2B2E4A"/>
+  <ellipse cx="152" cy="122" rx="12" ry="17" fill="#2B2E4A"/>
+  <circle cx="107" cy="115" r="4" fill="#FFFFFF"/>
+  <circle cx="155" cy="115" r="4" fill="#FFFFFF"/>
+  <ellipse cx="128" cy="160" rx="10" ry="12" fill="#2B2E4A"/>
+  <ellipse cx="84" cy="150" rx="10" ry="6" fill="#FFB3C6"/>
+  <ellipse cx="172" cy="150" rx="10" ry="6" fill="#FFB3C6"/>
+</svg>

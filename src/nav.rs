@@ -45,9 +45,11 @@ pub struct Counts {
     pub buttons: usize,
     /// A picker opened over something: Back closes it.
     pub over: bool,
-    /// Under a picker's cards, a line OK acts on: row `items`, Down from
-    /// the cards.
-    pub footer: bool,
+    /// Under a picker's cards, lines OK acts on, one under the other:
+    /// rows `items` and on, Down from the cards.
+    pub footer: usize,
+    /// A picker's cards in a grid of this many columns; 0: one row.
+    pub columns: usize,
 }
 
 /// Rows a held key moves at a time: about a screen.
@@ -403,6 +405,52 @@ impl Nav {
         self.rows.clear();
     }
 
+    /// A picker: its cards in a row (or a grid of `columns`), the lines
+    /// of its footer under them.
+    fn pick(&mut self, action: Action, c: &Counts) -> Vec<Step> {
+        let moved = |j: &mut Self, i: usize| {
+            j.row = i;
+            vec![Step::Moved]
+        };
+        let on_cards = self.row < c.items;
+        let cols = if c.columns == 0 { c.items.max(1) } else { c.columns };
+        match action {
+            Action::Left | Action::Right if on_cards => {
+                let d = if action == Action::Left { -1 } else { 1 };
+                let start = self.row / cols * cols;
+                let len = (c.items - start).min(cols);
+                match step(self.row - start, len, d) {
+                    Some(i) => moved(self, start + i),
+                    None => vec![],
+                }
+            }
+            Action::Down if on_cards => {
+                let (line, last) = (self.row / cols, (c.items - 1) / cols);
+                if self.row + cols < c.items {
+                    moved(self, self.row + cols)
+                } else if line < last {
+                    moved(self, c.items - 1)
+                } else if c.footer > 0 {
+                    self.card = self.row;
+                    moved(self, c.items)
+                } else {
+                    vec![]
+                }
+            }
+            Action::Up if on_cards && self.row >= cols => moved(self, self.row - cols),
+            Action::Down if self.row + 1 < c.items + c.footer => moved(self, self.row + 1),
+            Action::Up if self.row > c.items => moved(self, self.row - 1),
+            Action::Up if self.row >= c.items && c.items > 0 => moved(self, self.card.min(c.items - 1)),
+            Action::Ok if self.row < c.items + c.footer => vec![Step::Do(Effect::Open(self.row))],
+            Action::Back if c.over => {
+                self.pop();
+                vec![Step::Do(Effect::Parent)]
+            }
+            Action::Back => vec![Step::Exit],
+            _ => vec![],
+        }
+    }
+
     /// One remote action.
     pub fn handle(&mut self, action: Action, c: &Counts) -> Vec<Step> {
         if c.place == Place::Library {
@@ -412,34 +460,7 @@ impl Nav {
             return self.page(action, c);
         }
         if c.place == Place::Pick {
-            return match action {
-                Action::Left | Action::Right if self.row < c.items => {
-                    let d = if action == Action::Left { -1 } else { 1 };
-                    match step(self.row, c.items, d) {
-                        Some(i) => {
-                            self.row = i;
-                            vec![Step::Moved]
-                        }
-                        None => vec![],
-                    }
-                }
-                Action::Down if c.footer && self.row < c.items => {
-                    self.card = self.row;
-                    self.row = c.items;
-                    vec![Step::Moved]
-                }
-                Action::Up if self.row >= c.items && c.items > 0 => {
-                    self.row = self.card.min(c.items - 1);
-                    vec![Step::Moved]
-                }
-                Action::Ok if self.row < c.items + c.footer as usize => vec![Step::Do(Effect::Open(self.row))],
-                Action::Back if c.over => {
-                    self.pop();
-                    vec![Step::Do(Effect::Parent)]
-                }
-                Action::Back => vec![Step::Exit],
-                _ => vec![],
-            };
+            return self.pick(action, c);
         }
         match action {
             Action::Up | Action::Down => {
@@ -482,7 +503,7 @@ impl Nav {
                     }
                 }
             }
-            Place::Pick => self.row = self.row.min((c.items + c.footer as usize).saturating_sub(1)),
+            Place::Pick => self.row = self.row.min((c.items + c.footer).saturating_sub(1)),
             // A page still loading has no rows: the focus to come back to
             // must survive that, so it is only kept within a filled list.
             _ if c.items > 0 => self.row = self.row.min(c.items - 1),
@@ -677,7 +698,7 @@ mod tests {
 
     #[test]
     fn the_footer_is_under_the_cards() {
-        let c = Counts { footer: true, ..at(Place::Pick, 3) };
+        let c = Counts { footer: 1, ..at(Place::Pick, 3) };
         let mut j = Nav::with(0);
         j.handle(Action::Right, &c);
         assert_eq!(j.handle(Action::Down, &c), vec![Step::Moved]);
@@ -689,6 +710,52 @@ mod tests {
         j.row = 3;
         j.clamp(&at(Place::Pick, 3));
         assert_eq!(j.row, 2, "the footer gone");
+    }
+
+    #[test]
+    fn footer_lines_are_one_under_the_other() {
+        // "Who's watching?": the cards, Quick Connect, the server's line.
+        let c = Counts { footer: 2, ..at(Place::Pick, 3) };
+        let mut j = Nav::with(0);
+        j.handle(Action::Right, &c);
+        j.handle(Action::Down, &c);
+        assert_eq!(j.row, 3, "the first line");
+        assert_eq!(j.handle(Action::Down, &c), vec![Step::Moved]);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(4))], "the second line");
+        assert!(j.handle(Action::Down, &c).is_empty());
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 3);
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 1, "back on the card it left");
+    }
+
+    #[test]
+    fn a_grid_of_cards() {
+        // 16 pictures in two rows of 8, "Remove picture" under them.
+        let c = Counts { columns: 8, footer: 1, ..at(Place::Pick, 16) };
+        let mut j = Nav::with(0);
+        assert!(j.handle(Action::Left, &c).is_empty() && j.handle(Action::Up, &c).is_empty());
+        for _ in 0..10 {
+            j.handle(Action::Right, &c);
+        }
+        assert_eq!(j.row, 7, "a row ends at its last column");
+        j.handle(Action::Down, &c);
+        assert_eq!(j.row, 15, "the same column, a row down");
+        assert!(j.handle(Action::Right, &c).is_empty());
+        j.handle(Action::Left, &c);
+        assert_eq!(j.handle(Action::Down, &c), vec![Step::Moved]);
+        assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(16))], "the footer");
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 14, "back on the picture it left");
+        j.handle(Action::Up, &c);
+        assert_eq!(j.row, 6);
+        // A last row not full: Down from a column past its end goes to its
+        // last card.
+        let c = Counts { columns: 4, ..at(Place::Pick, 6) };
+        j.row = 3;
+        j.handle(Action::Down, &c);
+        assert_eq!(j.row, 5);
+        assert!(j.handle(Action::Down, &c).is_empty(), "no footer");
     }
 
     #[test]

@@ -31,8 +31,11 @@ their own profile from the photo in the top-right corner.
      an "Enter an address" card.
    - *Who's watching?*: one round avatar per user (the Jellyfin profile
      picture, or the first letter on a colour), plus an "Other" avatar
-     (type a name, or Quick Connect with the phone), with the server's name
-     and "change server" under it.
+     (type a name), always last. Under the row, a "Sign in with Quick
+     Connect" button captioned "Approve this TV from the Jellyfin app on
+     your phone or computer.", then the server's name and "change server".
+     The row shows "Loading…" until the server's public users answer, so
+     no card appears late.
    - Typing (address, user name, password, server name) uses the system
      keyboard, as today.
 4. **Account in the top right.** Account is no longer a tab. The tabs stay
@@ -166,8 +169,8 @@ User { id, name, token, image_tag: Option<String> }
   when only one user and asking is off); on a new one, it connects, then
   shows *Who's watching?* with the server's public users.
 - *Who's watching?*: signed-in users of the server first, then the server's
-  public users not yet signed in, then "Other" (type a name, or Quick
-  Connect when the server allows it). A signed-in user goes straight in; a
+  public users not yet signed in, then "Other" (type a name); the Quick
+  Connect button sits under the row when the server allows it. A signed-in user goes straight in; a
   new one with a password opens the keyboard; Quick Connect keeps today's
   code screen, restyled.
 - Header (`ui/browse.slint`): `sections` loses Account; a new avatar button
@@ -226,6 +229,13 @@ User { id, name, token, image_tag: Option<String> }
   password (an empty password is tried when the user has none). Quick
   Connect is offered whenever the server allows it, first sign-in included.
   A server with no public users shows only "Other" (and Quick Connect).
+- **Profile picture:** the Account panel has a "Change picture" row when
+  the user may change it (`Policy.IsAdministrator` or
+  `Policy.EnableUserPreferenceAccess`, read from `GET /Users/{id}`). It
+  opens "Choose a picture": a grid of 16 original illustrated avatars, plus
+  "Remove picture" when the user has one. The picture is uploaded to the
+  server (`POST /UserImage`, falling back to `/Users/{id}/Images/Primary`),
+  so Jellyfin's other apps show it too.
 - **Delivery:** one release, 0.5.0, built as separate PRs in this order:
   logo, data and migration, discovery, screens.
 

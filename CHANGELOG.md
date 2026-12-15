@@ -13,8 +13,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Servers are found on your local network: "Choose your server" shows
   them as big cards, with "Enter an address" for any other.
 - "Who's watching?": several users per server, with their profile
-  pictures (or an initial on a colour), "Other" and "Use your phone"
-  (Quick Connect).
+  pictures (or an initial on a colour), and "Other".
+- Change your profile picture from a bank of sixteen illustrated avatars
+  (Account, Change picture), or remove it. Offered when the server lets
+  you change your own settings.
 - Servers can be renamed (Account, Server settings, Rename). Removing a
   server signs out all its users.
 - The app reopens on the last server and user used. Two settings ask at
@@ -23,6 +25,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- "Who's watching?" appears complete, once the server has answered, rather
+  than gaining cards as they come; "Other" stays last.
+- Quick Connect is a separate "Sign in with Quick Connect" button under
+  the users, with a line saying where to approve it, rather than a card.
 - New app logo: the original Jellyfin shapes in white on Matte's purple
   gradient.
 - Account moved to an avatar at the top right of the library.

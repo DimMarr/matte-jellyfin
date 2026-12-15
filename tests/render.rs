@@ -63,10 +63,40 @@ fn back_from_who_is_watching_goes_to_the_servers() {
 
 #[test]
 fn who_is_watching_shows_avatars() {
-    // Ana has a picture, Leo his initial on his colour.
+    // Ana has a picture, Leo his initial on his colour, then Other.
     let (p, _) = render("users", "users-demo");
-    assert_eq!(pixel(&p, 506, 500), FOCUS, "Ana's ring");
-    assert_eq!(pixel(&p, 840, 500), LEO, "the centre of Leo's circle");
+    assert_eq!(pixel(&p, 626, 500), FOCUS, "Ana's ring");
+    assert_eq!(pixel(&p, LEO_CENTRE.0, LEO_CENTRE.1), LEO, "the centre of Leo's circle");
+    assert_eq!(pixel(&p, QUICK_CONNECT.0, QUICK_CONNECT.1), SURFACE_2, "Quick Connect's button");
+}
+
+#[test]
+fn who_is_watching_waits_for_the_whole_row() {
+    // Before the server answers: no card at all, no button, nothing
+    // focused.
+    let (p, _) = render("users-loading", "users-demo users-loading-demo");
+    assert_ne!(pixel(&p, LEO_CENTRE.0, LEO_CENTRE.1), LEO, "no card yet");
+    assert_ne!(pixel(&p, 626, 500), FOCUS, "nothing focused");
+    assert_ne!(pixel(&p, QUICK_CONNECT.0, QUICK_CONNECT.1), SURFACE_2, "no button yet");
+    // OK does nothing meanwhile.
+    let (_, log) = render("users-loading-ok", "users-demo users-loading-demo ok");
+    assert!(!log.contains(r#""title":"User name""#), "{log}");
+}
+
+#[test]
+fn quick_connect_is_under_the_cards() {
+    // Down from the cards: the button; OK shows a code to enter.
+    let (p, _) = render("users-qc", "users-demo down");
+    assert_eq!(pixel(&p, QUICK_CONNECT.0, QUICK_CONNECT.1), FOCUS, "the button is focused");
+    assert_ne!(pixel(&p, 626, 500), FOCUS, "Ana's card isn't");
+    // Up: back on the card.
+    let (p, _) = render("users-qc-up", "users-demo down up");
+    assert_eq!(pixel(&p, 626, 500), FOCUS, "Ana's ring");
+    // Not offered by a server that takes no codes: Down goes to the
+    // server's line.
+    let (p, _) = render("users-no-qc", "users-demo no-codes-demo down");
+    assert_ne!(pixel(&p, QUICK_CONNECT.0, QUICK_CONNECT.1), SURFACE_2, "no button");
+    assert_ne!(pixel(&p, QUICK_CONNECT.0, QUICK_CONNECT.1), FOCUS, "nor its focus");
 }
 
 #[test]
@@ -92,6 +122,35 @@ fn account_is_the_avatar_at_the_top_right() {
     let (p, _) = render("account", &format!("{AVATAR} ok"));
     assert_eq!(pixel(&p, 1000, 420), FOCUS, "Switch user is focused");
     assert_ne!(pixel(&p, 1000, 540), FOCUS, "Switch server isn't");
+}
+
+#[test]
+fn change_picture_is_offered_only_when_allowed() {
+    // Not known to be allowed (headless: the server isn't asked): Switch
+    // user, then Switch server, as above. Allowed: Change picture first.
+    let (p, _) = render("account-picture", &format!("library-demo account-demo {} ok", &AVATAR["library-demo ".len()..]));
+    assert_eq!(pixel(&p, 1000, 420), FOCUS, "Change picture is focused");
+    // OK: the bank's pictures, the first one focused.
+    let (p, _) = render("pictures", &format!("library-demo account-demo {} ok ok", &AVATAR["library-demo ".len()..]));
+    assert_eq!(pixel(&p, PICTURE_RING.0, PICTURE_RING.1), FOCUS, "the fox's ring");
+    // Right, Down: the second row's second picture.
+    let (p, _) = render("pictures-moved", &format!("library-demo account-demo {} ok ok right down", &AVATAR["library-demo ".len()..]));
+    assert_ne!(pixel(&p, PICTURE_RING.0, PICTURE_RING.1), FOCUS, "not the fox");
+    assert_eq!(pixel(&p, PICTURE_RING.0 + 200, PICTURE_RING.1 + 220), FOCUS, "the koala's ring");
+    // Down again: Remove picture (Ana has one); Back closes it all.
+    let (p, _) = render("pictures-remove", &format!("library-demo account-demo {} ok ok down down", &AVATAR["library-demo ".len()..]));
+    assert_eq!(pixel(&p, REMOVE.0, REMOVE.1), FOCUS, "Remove picture is focused");
+    // Known only once the panel is open: no row appears above the focused
+    // one; offered the next time.
+    let late = &AVATAR["library-demo ".len()..];
+    let (p, _) = render("account-late", &format!("library-demo {late} ok late-account-demo"));
+    assert_eq!(pixel(&p, 1000, 420), FOCUS, "the first row, still focused");
+    let (p, _) = render("account-late-ok", &format!("library-demo {late} ok late-account-demo ok"));
+    assert_ne!(pixel(&p, PICTURE_RING.0, PICTURE_RING.1), FOCUS, "Switch user, not Change picture");
+    let (p, _) = render("account-late-again", &format!("library-demo {late} ok late-account-demo back ok ok"));
+    assert_eq!(pixel(&p, PICTURE_RING.0, PICTURE_RING.1), FOCUS, "Change picture, first, the next time");
+    let (p, _) = render("pictures-back", &format!("library-demo account-demo {} ok ok back", &AVATAR["library-demo ".len()..]));
+    assert_eq!(pixel(&p, 1000, 420), FOCUS, "back on Change picture");
 }
 
 #[test]
@@ -215,7 +274,7 @@ fn home_comes_first_and_resumes_what_was_left() {
 fn launch_asks_who_is_watching_when_set() {
     // Ana and Leo signed in, Leo last: "Who's watching?", Leo focused.
     let (p, _) = render("launch-ask", "ask-demo");
-    assert_eq!(pixel(&p, 840, 500), LEO, "the centre of Leo's circle");
+    assert_eq!(pixel(&p, LEO_CENTRE.0, LEO_CENTRE.1), LEO, "the centre of Leo's circle");
     assert_eq!(pixel(&p, LEO_RING.0, LEO_RING.1), FOCUS, "Leo's ring");
 }
 
@@ -223,7 +282,7 @@ fn launch_asks_who_is_watching_when_set() {
 fn launch_reopens_the_last_user() {
     // Not asked: Leo's library, his initial at the top right.
     let (p, _) = render("launch-last", "reopen-demo");
-    assert_ne!(pixel(&p, 840, 500), LEO, "no picker");
+    assert_ne!(pixel(&p, LEO_CENTRE.0, LEO_CENTRE.1), LEO, "no picker");
     assert_eq!(pixel(&p, HEADER_AVATAR.0, HEADER_AVATAR.1), LEO, "Leo's avatar");
 }
 
@@ -253,7 +312,17 @@ fn an_unreachable_server_keeps_the_cached_library() {
     assert_ne!(pixel(&p, 648, 540), FOCUS, "no server card");
 }
 
-/// Leo's ring, his the second of four cards (Ana, Leo, Other, phone).
-const LEO_RING: (u32, u32) = (746, 500);
+/// Leo's ring and his circle's centre, his the second of three cards
+/// (Ana, Leo, Other).
+const LEO_RING: (u32, u32) = (866, 500);
+const LEO_CENTRE: (u32, u32) = (960, 500);
+/// Inside the Quick Connect button, under the cards, left of its text.
+const QUICK_CONNECT: (u32, u32) = (780, 732);
+/// ui/pick.slint's button, not focused.
+const SURFACE_2: [u8; 3] = [0x21, 0x1F, 0x1D];
+/// The left of the first picture's ring on "Choose a picture".
+const PICTURE_RING: (u32, u32) = (166, 380);
+/// Inside "Remove picture", left of its text, under the pictures.
+const REMOVE: (u32, u32) = (850, 812);
 /// The centre of the avatar at the top right.
 const HEADER_AVATAR: (u32, u32) = (1792, 78);

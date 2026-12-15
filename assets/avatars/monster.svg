@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3DD68C"/>
+      <stop offset="1" stop-color="#1FB56E"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <!-- body -->
+  <ellipse cx="128" cy="270" rx="88" ry="66" fill="#D8418C"/>
+  <!-- horns -->
+  <path d="M74 92 C62 76 58 58 64 40 C80 54 92 70 96 84 Z" fill="#FFF0C9"/>
+  <path d="M182 92 C194 76 198 58 192 40 C176 54 164 70 160 84 Z" fill="#FFF0C9"/>
+  <!-- head with fur tufts -->
+  <path d="M128 60 L140 72 L156 62 L164 78 L182 74 C206 92 214 118 210 146 C206 184 172 210 128 210 C84 210 50 184 46 146 C42 118 50 92 74 74 L92 78 L100 62 L116 72 Z" fill="#F25CA8"/>
+  <path d="M182 74 C206 92 214 118 210 146 C206 184 172 210 128 210 C176 186 196 120 164 78 Z" fill="#E04A96"/>
+  <!-- spots -->
+  <circle cx="70" cy="150" r="7" fill="#FF8DC4"/>
+  <circle cx="186" cy="102" r="6" fill="#FF8DC4"/>
+  <circle cx="196" cy="160" r="5" fill="#FF8DC4"/>
+  <!-- eyes -->
+  <circle cx="98" cy="122" r="20" fill="#FFFFFF"/>
+  <circle cx="158" cy="122" r="20" fill="#FFFFFF"/>
+  <circle cx="102" cy="124" r="10" fill="#231432"/>
+  <circle cx="162" cy="124" r="10" fill="#231432"/>
+  <circle cx="105" cy="120" r="3.5" fill="#FFFFFF"/>
+  <circle cx="165" cy="120" r="3.5" fill="#FFFFFF"/>
+  <!-- mouth -->
+  <path d="M88 160 Q128 206 168 160 Z" fill="#3A1530" stroke="#3A1530" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M104 160 L112 174 L120 160 Z M136 160 L144 174 L152 160 Z" fill="#FFFFFF"/>
+</svg>
