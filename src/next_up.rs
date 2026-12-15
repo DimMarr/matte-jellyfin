@@ -1,5 +1,6 @@
 //! Jellyfin's Next up on Home: the next episode of each show being
-//! watched, published as Home's Up next row (decision 0022,
+//! watched, and the films left in the middle, most recently played first,
+//! published as Home's Up next row (decision 0022,
 //! docs/apps/content.md). Picking a card opens `jellyfin://item/<id>`
 //! here, which plays it from where it was left.
 //!
@@ -43,14 +44,27 @@ const PREFIX: &str = "next-up/";
 /// Fetch Next up and the stills of its episodes into `store` (on a worker
 /// thread). Stills of episodes no longer listed are deleted.
 pub fn fetch(api: &Api, store: &LocalStorage) -> Result<Vec<(Item, Option<PathBuf>)>, Error> {
-    let items = api.next_up(SHOWN)?.items;
+    let episodes = api.next_up(SHOWN)?.items;
+    // Without them, the row is the episodes as before.
+    let films = api.resume_films(SHOWN).map(|l| l.items).unwrap_or_else(|e| {
+        log::info!("jellyfin: no films for Next up: {e}");
+        vec![]
+    });
+    let played = if films.is_empty() { vec![] } else { api.played_episodes(PLAYED).map(|l| l.items).unwrap_or_default() };
+    let items = merge(episodes, films, &played);
     let mut out = Vec::new();
     for item in items {
         let key = format!("{PREFIX}{}", item.id);
+        // A film's own picture is a poster: its backdrop is the 16:9 one.
+        let film_still = (item.kind == crate::api::Kind::Movie).then(|| item.backdrop_id().map(str::to_string)).flatten();
         let still = if let Ok(Some(path)) = store.path(&key) {
             Some(path)
-        } else if item.has_poster() {
-            match api.poster(&item.id, item.poster_tag(), STILL.0, STILL.1) {
+        } else if film_still.is_some() || item.has_poster() {
+            let got = match &film_still {
+                Some(id) => api.backdrop(id, item.backdrop_tag(), STILL.0, STILL.1),
+                None => api.poster(&item.id, item.poster_tag(), STILL.0, STILL.1),
+            };
+            match got {
                 Ok(bytes) => match store.set(&key, bytes) {
                     Ok(()) => store.path(&key).ok().flatten(),
                     Err(e) => {
@@ -71,6 +85,35 @@ pub fn fetch(api: &Api, store: &LocalStorage) -> Result<Vec<(Item, Option<PathBu
     }
     forget_others(store, |id| out.iter().any(|(i, _)| i.id == id));
     Ok(out)
+}
+
+/// Episodes played, asked for to place the films among the shows.
+const PLAYED: usize = 50;
+
+/// Next up's episodes and the films left in the middle in one row, most
+/// recently played first, at most `SHOWN`. An episode counts from when its
+/// show was last watched (`played`, most recent first); Next up's own order
+/// is kept among episodes.
+fn merge(episodes: Vec<Item>, films: Vec<Item>, played: &[Item]) -> Vec<Item> {
+    let show_played = |e: &Item| {
+        let show = played.iter().find(|p| p.series_id == e.series_id && !e.series_id.is_empty()).and_then(Item::last_played_s);
+        show.max(e.last_played_s()).unwrap_or(0)
+    };
+    // Next up's order wins: an episode is never put after a later one.
+    let mut floor = u64::MAX;
+    let mut keyed: Vec<(u64, Item)> = episodes
+        .into_iter()
+        .map(|e| {
+            floor = floor.min(show_played(&e));
+            (floor, e)
+        })
+        .collect();
+    for f in films {
+        let k = f.last_played_s().unwrap_or(0);
+        let at = keyed.iter().position(|(o, _)| *o < k).unwrap_or(keyed.len());
+        keyed.insert(at, (k, f));
+    }
+    keyed.into_iter().map(|(_, i)| i).take(SHOWN).collect()
 }
 
 /// Delete the stills of episodes for which `keep` is false.
@@ -97,6 +140,13 @@ fn episode_line(i: &Item) -> String {
     }
 }
 
+/// "42 min left" of a film.
+fn left(i: &Item) -> Option<String> {
+    let left = i.runtime_ms()?.saturating_sub(i.resume_ms());
+    let m = (left + 30_000) / 60_000;
+    Some(if m >= 60 { format!("{} h {:02} min left", m / 60, m % 60) } else { format!("{} min left", m.max(1)) })
+}
+
 /// Home's Up next row from Next up.
 pub fn row(items: &[(Item, Option<PathBuf>)]) -> Publish {
     Publish {
@@ -108,7 +158,7 @@ pub fn row(items: &[(Item, Option<PathBuf>)]) -> Publish {
             .map(|(i, still)| Card {
                 id: i.id.clone(),
                 title: if i.series_name.is_empty() { i.name.clone() } else { i.series_name.clone() },
-                subtitle: Some(episode_line(i)),
+                subtitle: if i.kind == crate::api::Kind::Movie { left(i) } else { Some(episode_line(i)) },
                 uri: uri(&i.id),
                 picture: still.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 // Left in the middle: how far.
@@ -145,6 +195,37 @@ mod tests {
         assert_eq!(card.progress, Some(0.25), "left a quarter of the way in");
         assert_eq!(card.picture.as_deref(), Some("/data/local-storage/next-up/x.jpg"));
         assert_eq!(item_of(&card.uri), Some(id));
+    }
+
+    fn film(id: &str, played: &str) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "Id": id, "Name": "Heat", "Type": "Movie", "RunTimeTicks": 36_000_000_000u64,
+            "UserData": { "PlaybackPositionTicks": 10_800_000_000u64, "LastPlayedDate": played }
+        }))
+        .unwrap()
+    }
+
+    fn played(series: &str, at: &str) -> Item {
+        serde_json::from_value(serde_json::json!({ "Id": "e", "Type": "Episode", "SeriesId": series, "UserData": { "LastPlayedDate": at } })).unwrap()
+    }
+
+    #[test]
+    fn films_go_among_the_shows_by_when_they_were_played() {
+        let mut a = episode("a1", "A", 1, 2, "x");
+        a.series_id = "sa".into();
+        let mut b = episode("b1", "B", 1, 2, "y");
+        b.series_id = "sb".into();
+        let shows = [played("sa", "2026-12-10T20:00:00Z"), played("sb", "2026-12-01T20:00:00Z")];
+        let row = merge(vec![a, b], vec![film("f1", "2026-12-05T20:00:00Z"), film("f2", "2026-11-01T20:00:00Z")], &shows);
+        let ids: Vec<_> = row.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["a1", "f1", "b1", "f2"]);
+        let c = row_of(&row);
+        assert_eq!(c.items[1].title, "Heat");
+        assert_eq!(c.items[1].subtitle.as_deref(), Some("42 min left"), "18 min into an hour");
+    }
+
+    fn row_of(items: &[Item]) -> Publish {
+        row(&items.iter().map(|i| (i.clone(), None)).collect::<Vec<_>>())
     }
 
     #[test]
