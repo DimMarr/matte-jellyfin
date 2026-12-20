@@ -20,12 +20,11 @@ export struct PageButton {
 }
 
 // What a title's page says besides its name: the file's labels, genres and
-// who made it, languages, and a warning when the box may not play it.
+// who made it, languages.
 export struct PageFacts {
     badges: [string],
     facts: string,
     tracks: string,
-    warning: string,
 }
 
 // A button as a pill: white when focused, frosted otherwise.
@@ -241,19 +240,6 @@ export component PageView {
         font-family: Theme.ui-font;
         font-size: 22px;
         font-weight: 500;
-    }
-
-    // Under Play: the file has a stream the box may not decode.
-    if root.facts.warning != "": Text {
-        x: Theme.margin-x + 4px;
-        y: 526px;
-        width: 1180px;
-        text: root.facts.warning;
-        overflow: elide;
-        color: Theme.warning;
-        font-family: Theme.ui-font;
-        font-size: 22px;
-        font-weight: 600;
     }
 
     if root.shelf-kind != 0: Text {

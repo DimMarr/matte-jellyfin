@@ -137,8 +137,10 @@ The token travels in a header, never in a URL, and never appears in a log.
 Plain HTTP is allowed only to a server on your home network, and the
 sign-in page says *Not encrypted* when it is.
 
-**Not yet**: transcoding (what the box can't decode is refused, nothing is
-converted on the server), Live TV, music, photos. Matte's sandbox doesn't
+**Never converted**: a title plays as its file is, and the box's player
+decides what it decodes; the server is never asked to transcode.
+
+**Not yet**: Live TV, music, photos. Matte's sandbox doesn't
 offer these yet, so the app doesn't either: subtitle files next to the
 video, skipping the intro and credits, and following Reduce motion.
 

@@ -11,7 +11,6 @@
 
 mod api;
 mod avatars;
-mod decode;
 mod demo;
 mod discovery;
 mod featured;
@@ -290,20 +289,6 @@ impl Page {
         !self.children.is_empty() && self.children.iter().all(|c| c.kind == Kind::Person)
     }
 
-    /// Why the file may not play on this box as it is, for under Play,
-    /// with `audio` (the stream's index) as the sound.
-    fn cannot_play(&self, audio: Option<i64>) -> Option<String> {
-        let d = self.details.as_ref().filter(|_| self.playable())?;
-        let mut streams = d.media_streams.clone();
-        if let Some(i) = audio {
-            // The sound played is the chosen one: it is the one looked at.
-            for s in streams.iter_mut().filter(|s| s.kind == "Audio") {
-                s.is_default = s.index == i;
-            }
-        }
-        decode::cannot_play(d.media_sources.first().map(|s| s.container.as_str()).unwrap_or_default(), &streams)
-    }
-
     fn playable(&self) -> bool {
         matches!(self.item.kind, Kind::Movie | Kind::Episode)
     }
@@ -361,17 +346,12 @@ struct Playing {
     url: String,
     /// Names this playback to the server.
     session: String,
-    /// As it is, or converted by the server (which is told, and asked to
-    /// stop converting when it is over).
-    method: api::Method,
     started: bool,
     /// Where it resumes, until the player is there: a position reported
     /// before that would lose the place.
     resume_ms: Option<u64>,
     /// The last position the player told.
     last_ms: u64,
-    /// Where in the title the player's 0 is (a conversion starts there).
-    offset_ms: u64,
 }
 
 struct Told {
@@ -379,7 +359,6 @@ struct Told {
     what: Report,
     id: String,
     session: String,
-    method: api::Method,
     position_ms: u64,
     paused: bool,
 }
@@ -1022,8 +1001,6 @@ enum Job {
     Tell(Told),
     /// Tell the places kept from earlier, if the server hears now.
     Flush(Api),
-    /// The conversion of a playback that never opened: stop it.
-    StopEncoding(Api, String),
 }
 
 /// What is watched, told to the server in order on a thread of its own.
@@ -1038,27 +1015,16 @@ fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle
                     flush(&store, &api);
                     continue;
                 }
-                Job::StopEncoding(api, session) => {
-                    stop_encoding(&api, &session);
-                    continue;
-                }
             };
-            let tell = || t.api.report(t.what, &t.id, &t.session, t.method, t.position_ms, t.paused);
+            let tell = || t.api.report(t.what, &t.id, &t.session, t.position_ms, t.paused);
             let mut r = tell();
             let (server, user) = (t.api.url.clone(), t.api.user_id().to_string());
             if r.is_err() && t.what == Report::Stopped {
                 // The one that keeps the place: kept at once (the app may be
                 // closing), then tried again.
                 let at = unsent::now();
-                let u = unsent::Unsent {
-                    server: server.clone(),
-                    user: user.clone(),
-                    id: t.id.clone(),
-                    session: t.session.clone(),
-                    method: t.method,
-                    position_ms: t.position_ms,
-                    at,
-                };
+                let u =
+                    unsent::Unsent { server: server.clone(), user: user.clone(), id: t.id.clone(), session: t.session.clone(), position_ms: t.position_ms, at };
                 unsent::keep(&store, u);
                 std::thread::sleep(Duration::from_secs(2));
                 r = tell();
@@ -1074,9 +1040,6 @@ fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle
                 Err(e) => log::warn!("jellyfin: can't tell the server {:?}: {e}", t.what),
             }
             if t.what == Report::Stopped {
-                if t.method == api::Method::Transcode {
-                    stop_encoding(&t.api, &t.session);
-                }
                 // Its place, as the server has it now.
                 if let Ok(item) = t.api.item(&t.id) {
                     later(move |j| {
@@ -1098,14 +1061,6 @@ fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle
     }
 }
 
-/// Tell the server to stop converting what `session` played. Best effort:
-/// it stops by itself, later, when nothing asks for more.
-fn stop_encoding(api: &Api, session: &str) {
-    if let Err(e) = api.stop_encoding(session) {
-        log::info!("jellyfin: can't stop the server's conversion: {e}");
-    }
-}
-
 /// Tell `api`'s server the places it missed, unless the title was played
 /// again since (on another device): the server's is newer then.
 fn flush(store: &matte_storage::LocalStorage, api: &Api) {
@@ -1121,7 +1076,7 @@ fn flush(store: &matte_storage::LocalStorage, api: &Api) {
                 back.extend(kept[i..].iter().cloned());
                 break;
             }
-            Ok(_) => match api.report(Report::Stopped, &u.id, &u.session, u.method, u.position_ms, true) {
+            Ok(_) => match api.report(Report::Stopped, &u.id, &u.session, u.position_ms, true) {
                 Ok(()) => log::info!("jellyfin: told a missed stop at {} ms", u.position_ms),
                 Err(e) => {
                     log::info!("jellyfin: places not told yet: {e}");
@@ -3503,7 +3458,7 @@ impl Jellyfin {
             let fetched = self.api().zip(self.pages.last().filter(|p| p.item.id == item.id)).and_then(|(api, p)| {
                 let d = p.details.clone()?;
                 let choice = tracks::choose(&d.media_streams, &prefs, &over);
-                Some(playing::Fetched { plan: playing::Plan::direct_with(&api, &item.id, None, &d.media_streams, choice), details: d, poster: None })
+                Some(playing::Fetched { plan: playing::Plan::direct_with(&api, &item.id, &d.media_streams, choice), details: d, poster: None })
             });
             return self.start_playing(item, at_ms, fetched);
         }
@@ -3511,7 +3466,7 @@ impl Jellyfin {
         let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, at_ms, &cache, over, prefs),
+            move |api| playing::fetch(&api, &it, &cache, over, prefs),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -3537,7 +3492,7 @@ impl Jellyfin {
             url: url.clone(),
             title,
             subtitle: Some(subtitle),
-            start_ms: Some(at_ms.saturating_sub(plan.offset_ms) as i64),
+            start_ms: Some(at_ms as i64),
             headers: Some(headers),
             about,
             chapters: (!chapters.is_empty()).then_some(chapters),
@@ -3550,18 +3505,7 @@ impl Jellyfin {
             subtitle_external: plan.subtitle_external,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
-        self.playing = Some(Playing {
-            api,
-            item,
-            streams,
-            url,
-            session: plan.session,
-            method: plan.method,
-            offset_ms: plan.offset_ms,
-            started: false,
-            resume_ms,
-            last_ms: at_ms,
-        });
+        self.playing = Some(Playing { api, item, streams, url, session: plan.session, started: false, resume_ms, last_ms: at_ms });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -3573,7 +3517,7 @@ impl Jellyfin {
                 position
             }
         };
-        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), method: p.method, position_ms, paused };
+        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), position_ms, paused };
         self.teller_job(Job::Tell(told));
     }
 
@@ -3591,7 +3535,7 @@ impl Jellyfin {
     fn progress(&mut self, p: player::Event) {
         let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
         let what = if playing.started { Report::Progress } else { Report::Started };
-        let position_ms = p.position_ms.max(0) as u64 + playing.offset_ms;
+        let position_ms = p.position_ms.max(0) as u64;
         playing.started = true;
         playing.last_ms = position_ms;
         self.tell(what, position_ms, p.paused.unwrap_or(false));
@@ -3616,15 +3560,7 @@ impl Jellyfin {
                         self.app.flash(why, Tone::Warning);
                     }
                 }
-                None => {
-                    let offset = self.playing.as_ref().map_or(0, |p| p.offset_ms);
-                    self.tell(Report::Stopped, r.position_ms.max(0) as u64 + offset, true)
-                }
-            }
-            // A conversion the player never opened isn't stopped by the
-            // report of a stop, which isn't sent.
-            if let Some(p) = self.playing.as_ref().filter(|p| !p.started && p.method == api::Method::Transcode) {
-                self.teller_job(Job::StopEncoding(p.api.clone(), p.session.clone()));
+                None => self.tell(Report::Stopped, r.position_ms.max(0) as u64, true),
             }
             let ended = self.playing.take().map(|p| p.item);
             // An episode seen to the end: the next one comes.
@@ -3978,7 +3914,6 @@ impl Jellyfin {
                         d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>(),
                     )),
                     tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
-                    warning: p.cannot_play(self.tracks_of(p).audio).map(|w| decode::conversion(&w)).unwrap_or_default().into(),
                 }
             }
             None => PageFacts::default(),
