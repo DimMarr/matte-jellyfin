@@ -175,67 +175,11 @@ pub struct Details {
     pub critic_rating: Option<f32>,
     #[serde(deserialize_with = "or_default")]
     pub people: Vec<Person>,
-    /// The files it is in, usually one.
-    #[serde(deserialize_with = "or_default")]
-    pub media_sources: Vec<MediaSource>,
     #[serde(deserialize_with = "or_default")]
     pub chapters: Vec<ChapterInfo>,
     /// The file's video, audio and subtitle streams.
     #[serde(deserialize_with = "or_default")]
     pub media_streams: Vec<MediaStream>,
-}
-
-/// A file of an item, as far as the page needs.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct MediaSource {
-    #[serde(deserialize_with = "or_default")]
-    pub id: String,
-    /// FFmpeg's names for it, commas between: "mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm".
-    #[serde(deserialize_with = "or_default")]
-    pub container: String,
-    /// What `PlaybackInfo` says: the file can be played as it is, with the
-    /// device profile it was given.
-    pub supports_direct_play: bool,
-    /// Where the server's own conversion of it is (one Matroska stream), a path on the
-    /// server: never followed as it is, see `Api::transcoding_url`.
-    #[serde(deserialize_with = "or_default")]
-    pub transcoding_url: String,
-    /// Only in `PlaybackInfo`'s answer: the streams as they will be
-    /// delivered (a subtitle's `delivery_url`).
-    #[serde(deserialize_with = "or_default")]
-    pub media_streams: Vec<MediaStream>,
-}
-
-/// The server's answer to `Api::playback_info`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct PlaybackInfo {
-    #[serde(deserialize_with = "or_default")]
-    pub media_sources: Vec<MediaSource>,
-    /// Names the playback to the server (and to its transcoder).
-    #[serde(deserialize_with = "or_default")]
-    pub play_session_id: String,
-}
-
-/// How a title reaches the player, as the server is told.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Method {
-    /// The file itself, as it is.
-    #[default]
-    DirectPlay,
-    /// What the server converts of it.
-    Transcode,
-}
-
-impl Method {
-    /// Jellyfin's `PlayMethod`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Method::DirectPlay => "DirectPlay",
-            Method::Transcode => "Transcode",
-        }
-    }
 }
 
 /// One stream of an item's file, as the server describes it.
@@ -281,13 +225,6 @@ pub struct MediaStream {
     /// "None", "DolbyAtmos", "DTSX".
     #[serde(deserialize_with = "or_default")]
     pub audio_spatial_format: String,
-    /// In `PlaybackInfo`'s answer: "External" (a file of its own, at
-    /// `delivery_url`), "Embed", "Encode" (burnt into the picture)...
-    #[serde(deserialize_with = "or_default")]
-    pub delivery_method: String,
-    /// A path on the server, with `delivery_method` "External".
-    #[serde(deserialize_with = "or_default")]
-    pub delivery_url: String,
 }
 
 impl MediaStream {
@@ -1248,48 +1185,7 @@ impl Api {
         format!("{}/Videos/{id}/stream?static=true&mediaSourceId={id}", self.url)
     }
 
-    /// What the server says of how it would play `id` for a box with
-    /// `profile` (`decode::device_profile`): as it is, or converted, and at
-    /// which URL. `audio` and `subtitle` are the streams (Jellyfin's index)
-    /// the viewer wants, so that it converts what they need, not the first.
-    /// `start_ms`: where a conversion starts (it can't be sought into).
-    pub fn playback_info(
-        &self,
-        id: &str,
-        profile: &serde_json::Value,
-        start_ms: u64,
-        audio: Option<i64>,
-        subtitle: Option<i64>,
-    ) -> Result<PlaybackInfo, Error> {
-        if !is_id(id) {
-            return Err(Error::Network("not an item id".into()));
-        }
-        let mut body = serde_json::json!({
-            "UserId": self.user_id(),
-            "MediaSourceId": id,
-            "DeviceProfile": profile,
-            "MaxStreamingBitrate": profile["MaxStreamingBitrate"],
-            "EnableDirectPlay": true,
-            "EnableDirectStream": true,
-            "EnableTranscoding": true,
-            "AllowVideoStreamCopy": true,
-            "AllowAudioStreamCopy": true,
-            "AutoOpenLiveStream": false,
-        });
-        if start_ms > 0 {
-            body["StartTimeTicks"] = start_ms.saturating_mul(TICKS_PER_MS).into();
-        }
-        if let Some(i) = audio {
-            body["AudioStreamIndex"] = i.into();
-        }
-        if let Some(i) = subtitle {
-            body["SubtitleStreamIndex"] = i.into();
-        }
-        parse(&self.post(&format!("/Items/{id}/PlaybackInfo?userId={}", self.user_id()), &body)?)
-    }
-
-    /// A path the server gave (`TranscodingUrl`, a subtitle's
-    /// `DeliveryUrl`) as a URL of this server, else None. Only a path on
+    /// A path on the server (a subtitle file's) as a URL of this server, else None. Only a path on
     /// the server is taken: one naming another host (or a scheme) is never
     /// followed, whatever the server said, and the token it may carry
     /// (`api_key`) is dropped, as the URL is logged: it goes in the headers.
@@ -1308,14 +1204,7 @@ impl Api {
         Some(format!("{}{path}{query}", self.url))
     }
 
-    /// Stop the server's conversion of what `play_session` plays, which it
-    /// would otherwise keep until it times out.
-    pub fn stop_encoding(&self, play_session: &str) -> Result<(), Error> {
-        let url = format!("{}/Videos/ActiveEncodings?deviceId={}&playSessionId={}", self.url, encoded(&self.device_id), encoded(play_session));
-        self.http.delete(&url, &self.headers(), MAX_JSON).map(|_| ())
-    }
-
-    pub fn report(&self, what: Report, id: &str, play_session: &str, method: Method, position_ms: u64, paused: bool) -> Result<(), Error> {
+    pub fn report(&self, what: Report, id: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
         let path = match what {
             Report::Started => "/Sessions/Playing",
             Report::Progress => "/Sessions/Playing/Progress",
@@ -1328,7 +1217,8 @@ impl Api {
             "PositionTicks": position_ms.saturating_mul(TICKS_PER_MS),
             "IsPaused": paused,
             "CanSeek": true,
-            "PlayMethod": method.name(),
+            // The file itself, always: the server never converts it.
+            "PlayMethod": "DirectPlay",
         });
         self.post(path, &body).map(|_| ())
     }
@@ -1629,45 +1519,13 @@ mod tests {
     #[test]
     fn progress_reports() {
         let (api, rx) = server(204, "");
-        api.report(Report::Progress, "00ff", "ps", Method::Transcode, 1500, true).unwrap();
+        api.report(Report::Progress, "00ff", "ps", 1500, true).unwrap();
         let (line, _, body) = rx.recv().unwrap();
         assert!(line.starts_with("POST /Sessions/Playing/Progress "));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["PositionTicks"], 15_000_000u64);
+        assert_eq!(v["PlayMethod"], "DirectPlay");
         assert_eq!((&v["IsPaused"], &v["ItemId"]), (&true.into(), &"00ff".into()));
-    }
-
-    #[test]
-    fn progress_says_how_the_title_is_played() {
-        let (api, rx) = server(204, "");
-        for (m, name) in [(Method::DirectPlay, "DirectPlay"), (Method::Transcode, "Transcode")] {
-            api.report(Report::Started, "00ff", "ps", m, 0, false).unwrap();
-            let v: serde_json::Value = serde_json::from_str(&rx.recv().unwrap().2).unwrap();
-            assert_eq!(v["PlayMethod"], name);
-        }
-    }
-
-    #[test]
-    fn playback_info_asks_with_the_box_profile_and_reads_both_answers() {
-        let direct = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"00ff","Container":"mkv","SupportsDirectPlay":true,"TranscodingUrl":null}]}"#;
-        let (api, rx) = server(200, direct);
-        let i = api.playback_info("00ff", &crate::decode::device_profile(), 0, Some(2), None).unwrap();
-        let (line, _, body) = rx.recv().unwrap();
-        assert!(line.starts_with("POST /Items/00ff/PlaybackInfo?userId=ab12 "), "{line}");
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!((&v["AudioStreamIndex"], v.get("SubtitleStreamIndex")), (&2.into(), None));
-        assert_eq!(v["DeviceProfile"]["TranscodingProfiles"][0]["Protocol"], "http");
-        assert_eq!((i.play_session_id.as_str(), i.media_sources[0].supports_direct_play), ("ps1", true));
-        assert!(i.media_sources[0].transcoding_url.is_empty());
-        let converted = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"00ff","SupportsDirectPlay":false,
-            "TranscodingUrl":"/videos/00ff/stream.mkv?PlaySessionId=ps2&api_key=secret",
-            "MediaStreams":[{"Type":"Subtitle","Index":3,"DeliveryMethod":"External","DeliveryUrl":"/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt"}]}]}"#;
-        let i = server(200, converted).0.playback_info("00ff", &crate::decode::device_profile(), 0, None, Some(3)).unwrap();
-        let s = &i.media_sources[0];
-        assert!(!s.supports_direct_play);
-        assert_eq!(s.media_streams[0].delivery_url, "/Videos/00ff/00ff/Subtitles/3/0/Stream.vtt");
-        // An answer that makes no sense is an error: played as it is then.
-        assert!(server(200, "not json").0.playback_info("00ff", &serde_json::json!({}), 0, None, None).is_err());
     }
 
     #[test]

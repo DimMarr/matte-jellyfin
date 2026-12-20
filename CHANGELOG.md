@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- The server is no longer asked to convert anything: every title plays
+  as its file is, and the box's player decides what it can decode. The
+  app had its own list of the codecs it thought the box decoded, sent to
+  the server as a device profile (`PlaybackInfo`); the list was wrong
+  (TrueHD, which the box decodes and can pass through over HDMI, was
+  converted to 5.1 AC-3 or E-AC-3, losing Atmos) and is gone, with the
+  "Plays with the sound converted by the server" line under Play.
+  Transcoding no longer needs to be allowed for the user on the server.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

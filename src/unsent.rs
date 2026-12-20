@@ -19,9 +19,6 @@ pub struct Unsent {
     pub user: String,
     pub id: String,
     pub session: String,
-    /// Stops kept before the server was told this are direct plays.
-    #[serde(default)]
-    pub method: crate::api::Method,
     pub position_ms: u64,
     /// When it stopped, in seconds since 1970.
     pub at: u64,
@@ -107,7 +104,7 @@ mod tests {
     use super::*;
 
     fn u(server: &str, id: &str, at: u64) -> Unsent {
-        Unsent { server: server.into(), user: "u1".into(), id: id.into(), session: "s".into(), method: Default::default(), position_ms: 1000, at }
+        Unsent { server: server.into(), user: "u1".into(), id: id.into(), session: "s".into(), position_ms: 1000, at }
     }
 
     #[test]
@@ -141,13 +138,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_keeps_how_it_was_played() {
-        let old = r#"{"server":"http://a","user":"u1","id":"f1","session":"s","position_ms":1000,"at":5}"#;
+    fn a_stop_kept_with_how_it_was_played_is_still_told() {
+        // 0.6.0 kept the method: a stop kept then still reads.
+        let old = r#"{"server":"http://a","user":"u1","id":"f1","session":"s","method":"Transcode","position_ms":1000,"at":5}"#;
         let o: Unsent = serde_json::from_str(old).unwrap();
-        assert_eq!(o.method, crate::api::Method::DirectPlay, "kept before the method was: a direct play");
-        let t = Unsent { method: crate::api::Method::Transcode, ..o };
-        let back: Unsent = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
-        assert_eq!(back.method, crate::api::Method::Transcode);
+        assert_eq!((o.id.as_str(), o.position_ms), ("f1", 1000));
     }
 
     #[test]

@@ -333,21 +333,6 @@ const REMOVE: (u32, u32) = (850, 812);
 const HEADER_AVATAR: (u32, u32) = (1792, 78);
 
 #[test]
-fn a_film_page_warns_of_a_file_the_box_cannot_decode() {
-    // The demo film is 4K HDR10 with DTS-HD MA audio: the warning, in the
-    // warning colour, shows under Play; before its details, nothing.
-    const WARNING: [u8; 3] = [0xF2, 0xB6, 0x5A];
-    let warned = |p: &Path| {
-        let shot = image::open(p).unwrap().into_rgb8();
-        (526..552).any(|y| (100..560).any(|x| shot.get_pixel(x, y).0 == WARNING))
-    };
-    let (p, _) = render("film-warning", "library-demo right down ok film-demo");
-    assert!(warned(&p), "the warning under Play");
-    let (p, _) = render("film-no-details", "library-demo right down ok");
-    assert!(!warned(&p), "nothing before the details");
-}
-
-#[test]
 fn the_cast_opens_a_persons_titles() {
     // Down from Play: the cast's first card; OK opens the person (their
     // films loaded), whose first card is focused: no buttons on that page.
