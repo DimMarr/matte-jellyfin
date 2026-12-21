@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 ### Added
 
 - `tmdb://` URIs open titles of your server by their TMDB id (#91):
@@ -324,7 +326,8 @@ First release as an app of its own, installed from TV OS's Catalogue
 - Plain HTTP only to the home network; a refused certificate is told
   apart from a server that doesn't answer.
 
-[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/DimMarr/matte-jellyfin/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/DimMarr/matte-jellyfin/compare/v0.4.4...v0.4.5
