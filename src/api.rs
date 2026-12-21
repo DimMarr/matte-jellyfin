@@ -624,6 +624,29 @@ fn letter_path(user: &str, view: &View, before: &str, filter: &Filter) -> String
     )
 }
 
+/// Titles asked for at a time when looking one up by its TMDB id: only
+/// their ids come back, so a page is small.
+const TMDB_PAGE: usize = 500;
+/// Pages looked through at most: 50,000 titles.
+const TMDB_PAGES: usize = 100;
+
+/// The page from `start` of the titles of type `kind` with TMDB id `tmdb`
+/// (or with any, on a server that ignores the id), their ids only.
+fn tmdb_path(user: &str, kind: &str, tmdb: u64, start: usize) -> String {
+    format!(
+        "/Items?userId={user}&recursive=true&includeItemTypes={kind}&anyProviderIdEquals=Tmdb.{tmdb}&hasTmdbId=true&fields=ProviderIds\
+         &enableImages=false&enableUserData=false&sortBy=SortName&sortOrder=Ascending&startIndex={start}&limit={TMDB_PAGE}"
+    )
+}
+
+/// The id of item `i` if its TMDB id is `wanted`.
+fn has_tmdb(i: &serde_json::Value, wanted: &str) -> Option<String> {
+    let ids = i.get("ProviderIds")?.as_object()?;
+    let found = ids.iter().any(|(k, v)| k.eq_ignore_ascii_case("tmdb") && v.as_str().map(str::trim) == Some(wanted));
+    let id = i.get("Id")?.as_str()?;
+    (found && is_id(id)).then(|| id.to_string())
+}
+
 pub(crate) fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -1051,6 +1074,50 @@ impl Api {
         Ok(after(&l.items, episode))
     }
 
+    /// The id of the film or show (`kind`: "Movie" or "Series") the server
+    /// has with TMDB id `tmdb`, if it has one.
+    ///
+    /// Servers 10.9 to 10.11 take no provider id in `/Items`: they ignore
+    /// `anyProviderIdEquals` and list every title with a TMDB id. So each
+    /// title's ids are checked here, a page at a time, until it is found;
+    /// a server that does take it answers with it on the first page.
+    pub fn by_tmdb(&self, kind: &str, tmdb: u64) -> Result<Option<String>, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<serde_json::Value>,
+            #[serde(default)]
+            total_record_count: usize,
+        }
+        let wanted = tmdb.to_string();
+        let mut start = 0;
+        for _ in 0..TMDB_PAGES {
+            let a: Answer = self.get(&tmdb_path(self.user_id(), kind, tmdb, start))?;
+            if let Some(id) = a.items.iter().find_map(|i| has_tmdb(i, &wanted)) {
+                return Ok(Some(id));
+            }
+            start += a.items.len();
+            if a.items.is_empty() || start >= a.total_record_count {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Episode `episode` of season `season` of show `series`, if the server
+    /// has it (missing ones left out).
+    pub fn episode_at(&self, series: &str, season: u32, episode: u32) -> Result<Option<Item>, Error> {
+        if !is_id(series) {
+            return Ok(None);
+        }
+        let l = self.items(&format!(
+            "/Shows/{series}/Episodes?userId={}&season={season}&isMissing=false&fields=Overview&enableImageTypes={IMAGES}&imageTypeLimit=1&limit={MAX_CHILDREN}",
+            self.user_id()
+        ))?;
+        Ok(l.items.into_iter().find(|e| e.parent_index_number == Some(season) && e.index_number == Some(episode)))
+    }
+
     /// One item as it is now (its position changes as it is watched).
     pub fn item(&self, id: &str) -> Result<Item, Error> {
         let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
@@ -1230,6 +1297,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::{channel, Receiver};
+    use std::time::Duration;
 
     /// A server that answers every request with `body`, and sends what it
     /// got: (request line, Authorization, body).
@@ -1438,6 +1506,56 @@ mod tests {
         assert_eq!(api.genres(&films).unwrap(), vec![Genre { id: "0a".into(), name: "Comedy".into() }]);
         let (line, ..) = rx.recv().unwrap();
         assert!(line.starts_with("GET /Genres?userId=ab12&parentId=f1&includeItemTypes=Movie&"), "{line}");
+    }
+
+    #[test]
+    fn a_title_is_found_by_its_tmdb_id_and_only_by_it() {
+        // A server that ignores the filter lists every title with a TMDB
+        // id: 6031 and a bad id are not 603.
+        let (api, rx) = server(
+            200,
+            r#"{"Items":[
+                {"Id":"0a","ProviderIds":{"Tmdb":"6031","Imdb":"tt0133093"}},
+                {"Id":"../x","ProviderIds":{"Tmdb":"603"}},
+                {"Id":"0b","ProviderIds":null},
+                {"Id":"0c","ProviderIds":{"tmdb":" 603 "}}
+            ],"TotalRecordCount":4}"#,
+        );
+        assert_eq!(api.by_tmdb("Movie", 603).unwrap().as_deref(), Some("0c"));
+        let (line, ..) = rx.recv().unwrap();
+        assert!(
+            line.starts_with("GET /Items?userId=ab12&recursive=true&includeItemTypes=Movie&anyProviderIdEquals=Tmdb.603&hasTmdbId=true&fields=ProviderIds"),
+            "{line}"
+        );
+        assert!(line.contains("&startIndex=0&limit=500 "), "{line}");
+        // Not on the server: one page, the whole list, nothing.
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"0a","ProviderIds":{"Tmdb":"6031"}}],"TotalRecordCount":1}"#);
+        assert_eq!(api.by_tmdb("Series", 1396).unwrap(), None);
+        assert!(rx.recv().unwrap().0.contains("includeItemTypes=Series&anyProviderIdEquals=Tmdb.1396"));
+        assert!(rx.try_recv().is_err(), "asked once");
+    }
+
+    #[test]
+    fn the_next_page_is_asked_until_every_title_was_seen() {
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"0a","ProviderIds":{"Tmdb":"1"}}],"TotalRecordCount":3}"#);
+        assert_eq!(api.by_tmdb("Movie", 603).unwrap(), None);
+        let lines: Vec<String> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap().0).collect();
+        assert!(lines[2].contains("&startIndex=2&"), "{lines:?}");
+    }
+
+    #[test]
+    fn an_episode_is_found_by_its_season_and_number() {
+        let (api, rx) = server(
+            200,
+            r#"{"Items":[
+                {"Id":"e1","Type":"Episode","ParentIndexNumber":1,"IndexNumber":4},
+                {"Id":"e2","Type":"Episode","ParentIndexNumber":1,"IndexNumber":5}
+            ]}"#,
+        );
+        assert_eq!(api.episode_at("00ff", 1, 5).unwrap().map(|e| e.id).as_deref(), Some("e2"));
+        assert!(rx.recv().unwrap().0.starts_with("GET /Shows/00ff/Episodes?userId=ab12&season=1&isMissing=false&"));
+        assert_eq!(api.episode_at("00ff", 1, 6).unwrap(), None);
+        assert_eq!(api.episode_at("../x", 1, 5).unwrap(), None);
     }
 
     #[test]

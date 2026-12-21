@@ -10,5 +10,5 @@
   "limits": { "memory_mib": 384, "pids": 64 },
   "color": "#6B4FC8",
   "mono": "Je",
-  "handles": ["jellyfin"]
+  "handles": ["jellyfin", "tmdb://movie", "tmdb://show", "tmdb://tv"]
 }
