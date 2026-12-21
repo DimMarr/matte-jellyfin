@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `tmdb://` URIs open titles of your server by their TMDB id (#91):
+  `tmdb://movie/<id>` plays the film from where it was left,
+  `tmdb://show/<id>` opens the show (`tmdb://tv/<id>` too), and
+  `tmdb://show/<id>/<season>/<episode>` plays the episode, or opens the
+  show when the server hasn't got it. A title the server hasn't got is
+  said so. Servers 10.9 to 10.11 take no TMDB id in a search, so the
+  app looks through the ids of the titles that have one.
+
 ### Removed
 
 - The server is no longer asked to convert anything: every title plays

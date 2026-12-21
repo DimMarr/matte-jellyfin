@@ -30,6 +30,7 @@ mod session;
 mod sort;
 mod system;
 mod title;
+mod tmdb;
 mod tracks;
 mod unsent;
 mod views_cache;
@@ -1180,6 +1181,9 @@ impl Jellyfin {
                 // title: play it, or open the show.
                 if let Some(id) = uri.as_deref().and_then(next_up::item_of) {
                     self.open_id(id.to_string());
+                } else if let Some(title) = uri.as_deref().and_then(tmdb::parse) {
+                    // Another app's title, by its TMDB id.
+                    self.open_tmdb(title);
                 }
             }
             // The sandbox doesn't say whether a key is held: one step each.
@@ -3699,10 +3703,51 @@ impl Jellyfin {
         self.ask(
             move |api| api.item(&id),
             |j, r| match r {
-                Ok(item) if matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet) => j.open(item, String::new()),
-                Ok(item) => {
-                    let at = item.resume_ms();
-                    j.play(item, at);
+                Ok(item) => j.open_or_play(item),
+                Err(e) => j.app.flash(explain(&e), Tone::Warning),
+            },
+        );
+    }
+
+    /// A film or an episode plays from where it was left; a show, a
+    /// season or a collection opens on its page.
+    fn open_or_play(&mut self, item: Item) {
+        if matches!(item.kind, Kind::Series | Kind::Season | Kind::BoxSet) {
+            self.open(item, String::new());
+        } else {
+            let at = item.resume_ms();
+            self.play(item, at);
+        }
+    }
+
+    /// What a `tmdb://` URI names, found on the server by its TMDB id: a
+    /// film or an episode plays from where it was left, a show opens on its
+    /// page (also when the episode named isn't on the server).
+    fn open_tmdb(&mut self, title: tmdb::Title) {
+        if self.session.user().is_none() {
+            return self.app.flash("Sign in to Jellyfin to play it", Tone::Info);
+        }
+        self.ask(
+            move |api| {
+                let Some(id) = api.by_tmdb(title.kind(), title.id())? else { return Ok(None) };
+                if let tmdb::Title::Show { season: Some(s), episode: Some(e), .. } = title {
+                    if let Some(episode) = api.episode_at(&id, s, e)? {
+                        return Ok(Some((episode, None)));
+                    }
+                    return Ok(Some((api.item(&id)?, Some(format!("Season {s}, episode {e} isn't on your server")))));
+                }
+                Ok(Some((api.item(&id)?, None)))
+            },
+            move |j, r| match r {
+                Ok(Some((item, missing))) => {
+                    j.open_or_play(item);
+                    if let Some(m) = missing {
+                        j.app.flash(m, Tone::Info);
+                    }
+                }
+                Ok(None) => {
+                    let what = if matches!(title, tmdb::Title::Movie(_)) { "This film" } else { "This show" };
+                    j.app.flash(format!("{what} isn't on your server"), Tone::Info);
                 }
                 Err(e) => j.app.flash(explain(&e), Tone::Warning),
             },

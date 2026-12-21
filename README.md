@@ -128,6 +128,10 @@ sign-ins don't move to the sandboxed app. Sign in again once.
   can cancel.
 - **Home**: the server's *Next up* shows on Home's Up next row, and its
   cards start the episode.
+- **Opened by other apps**: `tmdb://movie/<id>` plays that film from your
+  server, `tmdb://show/<id>` opens that show, and
+  `tmdb://show/<id>/<season>/<episode>` plays that episode, found by
+  their TMDB ids.
 
 **Your password and token.** The password is typed on the system's own
 keyboard and only ever reaches this app, which sends it to your server and
