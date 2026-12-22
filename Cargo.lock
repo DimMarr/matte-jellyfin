@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "matte-jellyfin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "fontique",
  "image",
