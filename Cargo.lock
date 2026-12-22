@@ -2280,8 +2280,8 @@ dependencies = [
 
 [[package]]
 name = "matte-api"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=36a601b736a318048a0c28884b2d6db69e2ae825#36a601b736a318048a0c28884b2d6db69e2ae825"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
 dependencies = [
  "libc",
  "log",
@@ -2291,16 +2291,18 @@ dependencies = [
 
 [[package]]
 name = "matte-app-build"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=36a601b736a318048a0c28884b2d6db69e2ae825#36a601b736a318048a0c28884b2d6db69e2ae825"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
 dependencies = [
+ "matte-i18n",
+ "rspolib",
  "slint-build",
 ]
 
 [[package]]
 name = "matte-http"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=36a601b736a318048a0c28884b2d6db69e2ae825#36a601b736a318048a0c28884b2d6db69e2ae825"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
 dependencies = [
  "aes",
  "cbc",
@@ -2308,6 +2310,15 @@ dependencies = [
  "rustls",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "matte-i18n"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+dependencies = [
+ "rspolib",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2328,8 +2339,8 @@ dependencies = [
 
 [[package]]
 name = "matte-sdk"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=36a601b736a318048a0c28884b2d6db69e2ae825#36a601b736a318048a0c28884b2d6db69e2ae825"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
 dependencies = [
  "libc",
  "log",
@@ -2340,8 +2351,8 @@ dependencies = [
 
 [[package]]
 name = "matte-storage"
-version = "0.2.0"
-source = "git+https://github.com/RichardDorian/Matte?rev=36a601b736a318048a0c28884b2d6db69e2ae825#36a601b736a318048a0c28884b2d6db69e2ae825"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
 dependencies = [
  "libc",
  "log",
@@ -4220,6 +4231,15 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-script"

@@ -3,7 +3,7 @@
 //! chapters (decision 0026). Fetched when it is chosen; without them (an
 //! old server, no network for a moment) it plays all the same.
 //!
-//! The sandbox's player (`org.matte.player.v1`) takes no segments to skip
+//! The sandbox's player (`dev.mattetv.player.v1`) takes no segments to skip
 //! yet: the server's aren't fetched.
 
 use crate::api::{Api, Details, Item, Kind, MediaStream};

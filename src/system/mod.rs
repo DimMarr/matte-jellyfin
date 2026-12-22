@@ -25,7 +25,7 @@ use std::rc::Rc;
 /// Where a sandboxed app's own folders are, in its container.
 const DATA: &str = "/data";
 const CACHE: &str = "/cache";
-/// The most characters a toast may have (`org.matte.notify.v1`).
+/// The most characters a toast may have (`dev.mattetv.notify.v1`).
 const TOAST_MAX: usize = 200;
 
 /// A remote action meant for the app. The system keeps Home, Menu, the

@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Works with Matte builds that name their interfaces `dev.mattetv.*`
+  (Matte fee98d5): there, earlier versions closed as soon as they were
+  opened. Older Matte builds, which still use `org.matte.*`, need an
+  earlier version of the app.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added
