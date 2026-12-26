@@ -119,6 +119,7 @@ jobs:
               --annotation-file annotations.json \
               --config manifest-$arch.json:application/vnd.matte.app.config.v1+json \
               payload-$arch.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd \
+              jellyfin-icon.png:application/vnd.matte.app.icon.v1+png \
               jellyfin-tile.png:application/vnd.matte.app.banner.v1+png
             desc=$(oras manifest fetch --descriptor "$REPO:$VERSION-$arch")
             # All four flags are needed with cosign 3: without

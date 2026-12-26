@@ -1,4 +1,4 @@
-//! `tmdb://` URIs (Matte's docs/apps/uri.md): another app, or Home, opens
+//! `tmdb://` URIs (Matte's docs/apps/intents.md): another app, or Home, opens
 //! a title by its TMDB id, and Jellyfin finds it on the server.
 //!
 //! - `tmdb://movie/<id>`: the film plays from where it was left.

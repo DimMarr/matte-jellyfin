@@ -2281,7 +2281,7 @@ dependencies = [
 [[package]]
 name = "matte-api"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "libc",
  "log",
@@ -2292,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "matte-app-build"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "matte-i18n",
  "rspolib",
@@ -2302,7 +2302,7 @@ dependencies = [
 [[package]]
 name = "matte-http"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "aes",
  "cbc",
@@ -2315,7 +2315,7 @@ dependencies = [
 [[package]]
 name = "matte-i18n"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "rspolib",
  "unicode-normalization",
@@ -2340,7 +2340,7 @@ dependencies = [
 [[package]]
 name = "matte-sdk"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "libc",
  "log",
@@ -2352,7 +2352,7 @@ dependencies = [
 [[package]]
 name = "matte-storage"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=fee98d591be7f69447a5f539130c987810acc840#fee98d591be7f69447a5f539130c987810acc840"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "libc",
  "log",

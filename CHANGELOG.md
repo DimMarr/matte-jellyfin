@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A square icon, which Matte shows in Settings and beside the app's
+  notifications. The tile on Home is unchanged.
+
+### Changed
+
+- Works with Matte builds that open apps with intents (Matte 401562a):
+  there, earlier versions close as soon as they are opened. Older Matte
+  builds refuse to install this version, and need an earlier one.
+
 ## [0.8.0] - 2026-12-22
 
 ### Changed
