@@ -52,7 +52,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use system::{player, Action, App, Event, RequestText, TextLayout, Tone};
+use system::{player, Action, App, Event, Intent, RequestText, TextLayout, Tone};
 
 /// Geometry of ui/screen.slint: list rows and poster rows, and how much
 /// shows above and below.
@@ -1175,13 +1175,14 @@ impl Jellyfin {
 
     fn event(&mut self, e: Event) {
         match e {
-            Event::Open(uri) => {
+            Event::Open(intent) => {
                 self.launched();
+                let Intent::Uri(uri) = intent else { return };
                 // A card of Home's Next up row, or Watch on a featured
                 // title: play it, or open the show.
-                if let Some(id) = uri.as_deref().and_then(next_up::item_of) {
+                if let Some(id) = next_up::item_of(&uri) {
                     self.open_id(id.to_string());
-                } else if let Some(title) = uri.as_deref().and_then(tmdb::parse) {
+                } else if let Some(title) = tmdb::parse(&uri) {
                     // Another app's title, by its TMDB id.
                     self.open_tmdb(title);
                 }

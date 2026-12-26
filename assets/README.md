@@ -2,8 +2,9 @@
 
 `jellyfin-rounded.svg` (the app's logo, rendered to `ui/jellyfin.png`),
 `jellyfin-tile.svg` (the banner, Home's tile, rendered to
-`jellyfin-tile.png`) and `jellyfin.svg` (the logo on a square background) are
-adapted from the Jellyfin logo by the Jellyfin project
+`jellyfin-tile.png`) and `jellyfin.svg` (the icon, the logo on a square
+background, rendered to `jellyfin-icon.png`) are adapted from the Jellyfin
+logo by the Jellyfin project
 (https://github.com/jellyfin/jellyfin-ux), licensed
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes:
 drawn in white on the app's colour, flat, Matte's app style.

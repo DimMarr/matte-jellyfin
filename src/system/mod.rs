@@ -14,7 +14,7 @@
 
 mod script;
 
-pub use matte_sdk::{content, player, RequestText, TextLayout, Tone};
+pub use matte_sdk::{content, player, Intent, RequestText, TextLayout, Tone};
 
 use crate::platform;
 use matte_storage::{CacheStorage, LocalStorage};
@@ -58,8 +58,9 @@ impl Action {
 /// What happens to the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Show this URI, or the start screen (`None`).
-    Open(Option<String>),
+    /// Do what the intent says: show the start screen, or what a URI names.
+    /// It comes at the start, and again for a URI while the app is open.
+    Open(Intent),
     Action(Action),
     /// On screen, or covered by the player or the system keyboard.
     Visible(bool),
@@ -171,7 +172,7 @@ pub fn start() -> Result<App, Error> {
 fn from_system(e: matte_sdk::Event) {
     use matte_sdk::Event as E;
     match e {
-        E::Open(uri) => deliver(Event::Open(uri)),
+        E::Open(intent) => deliver(Event::Open(intent)),
         E::Action(name) => {
             if let Some(a) = Action::from_name(&name) {
                 deliver(Event::Action(a));
