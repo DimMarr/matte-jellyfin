@@ -163,9 +163,9 @@ tools/screenshots.sh        # docs/screenshots/, from a made-up server
 
 The app is an OCI artifact per architecture (x86_64 and aarch64):
 [manifest.json](manifest.json) (its id, version, permissions and limits;
-`payload.sh` sets its `arch`), `payload-<arch>.tar.zst` and its banner,
-`jellyfin-tile.png`. An OCI index lists both, so one tag serves every box.
-A `vX.Y.Z` tag pushes, signs and publishes them
+`payload.sh` sets its `arch`), `payload-<arch>.tar.zst`, its icon,
+`jellyfin-icon.png`, and its banner, `jellyfin-tile.png`. An OCI index
+lists both architectures, so one tag serves every box. A `vX.Y.Z` tag pushes, signs and publishes them
 ([release.yml](.github/workflows/release.yml)).
 
 ### Run it on a PC
@@ -179,7 +179,8 @@ tools/payload.sh
 mkdir -p payload && tar --zstd -xf payload.tar.zst -C payload
 matte-appctl keygen dev-key
 matte-appctl pack manifest.json payload out/jellyfin --tag 0.0.1 \
-  --key dev-key/key.pem --reference ghcr.io/dimmarr/matte-jellyfin --banner jellyfin-tile.png
+  --key dev-key/key.pem --reference ghcr.io/dimmarr/matte-jellyfin \
+  --icon jellyfin-icon.png --banner jellyfin-tile.png
 ```
 
 Then, on the image: `matte-appctl install oci:<dir>/jellyfin:0.0.1 --repo <repo.toml>`

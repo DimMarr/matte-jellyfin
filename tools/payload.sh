@@ -3,8 +3,9 @@
 # (Matte's docs/apps/oci-publishing.md): the container's / holds only
 # app/bin/matte-jellyfin, built static (no libc, no library in the
 # container). Writes payload-<arch>.tar.zst and manifest-<arch>.json (the
-# artifact's config: manifest.json with its arch); jellyfin-tile.png is
-# the banner. Built natively: run it on a machine of that architecture.
+# artifact's config: manifest.json with its arch); jellyfin-icon.png
+# and jellyfin-tile.png are its icon and banner. Built natively: run it on
+# a machine of that architecture.
 # Usage: tools/payload.sh [x86_64|aarch64] (default: this machine's).
 set -eu
 cd "$(dirname "$0")/.."

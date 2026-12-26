@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "dev.dimmarr.jellyfin",
   "version": "0.8.0",
   "name": "Jellyfin",
@@ -10,5 +10,8 @@
   "limits": { "memory_mib": 384, "pids": 64 },
   "color": "#6B4FC8",
   "mono": "Je",
-  "handles": ["jellyfin", "tmdb://movie", "tmdb://show", "tmdb://tv"]
+  "intents": [
+    { "type": "launch" },
+    { "type": "uri", "patterns": ["jellyfin", "tmdb://movie", "tmdb://show", "tmdb://tv"] }
+  ]
 }

@@ -2,7 +2,7 @@
 //! for tests and screenshots: no system, simulated time, the screen
 //! written as PNGs. Under Matte the app runs on `crate::platform` instead.
 
-use super::{deliver, script_step, Action, Event};
+use super::{deliver, script_step, Action, Event, Intent};
 use crate::platform::STAGE;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
@@ -77,7 +77,7 @@ impl ScriptPlatform {
         let (w, h) = STAGE;
         let mut buf = vec![PremultipliedRgbaColor::default(); (w * h) as usize];
         if !self.steps.first().is_some_and(|s| s.starts_with("open:")) {
-            deliver(Event::Open(None));
+            deliver(Event::Open(Intent::Launch));
         }
         self.settle(0);
         for step in &self.steps {
@@ -104,7 +104,7 @@ impl ScriptPlatform {
                 continue;
             }
             if let Some(uri) = step.strip_prefix("open:") {
-                deliver(Event::Open(Some(uri.to_string())));
+                deliver(Event::Open(Intent::Uri(uri.to_string())));
             } else if let Some(action) = Action::from_name(step) {
                 deliver(Event::Action(action));
             } else if !script_step(step) {

@@ -122,6 +122,7 @@ jobs:
           path: |
             payload-${{ matrix.arch }}.tar.zst
             manifest-${{ matrix.arch }}.json
+            jellyfin-icon.png
             jellyfin-tile.png
           retention-days: 14
 
