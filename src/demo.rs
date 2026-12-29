@@ -192,6 +192,18 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             p.set_details(details());
             pictures(j);
         }
+        // The same film in three versions: a 4K file, a 1080p one and a
+        // longer cut.
+        "versions-demo" => {
+            let Some(p) = j.pages.last_mut() else { return true };
+            let d = versions(&p.item.id);
+            p.set_details(d);
+            pictures(j);
+        }
+        // The longer cut was left at 30 minutes on its own (Jellyfin 12).
+        "place-demo" => j.place_known(item(serde_json::json!({
+            "Id": "e0c0", "Type": "Movie", "RunTimeTicks": HOUR * 5 / 2, "UserData": {"PlaybackPositionTicks": HOUR / 2},
+        }))),
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
             let show = j.pages.first().map(|p| p.item.name.clone()).unwrap_or_default();
@@ -336,10 +348,30 @@ fn shows() -> Vec<Item> {
         .collect()
 }
 
+/// The film `id` with three files: itself, and two more.
+fn versions(id: &str) -> crate::api::Details {
+    let mut json = details_json();
+    let hd = serde_json::json!([
+        {"Index": 0, "Type": "Video", "Codec": "h264", "IsDefault": true, "Width": 1920, "Height": 804, "VideoRange": "SDR", "VideoRangeType": "SDR"},
+        {"Index": 1, "Type": "Audio", "Codec": "ac3", "IsDefault": true, "Language": "eng", "Channels": 6},
+        {"Index": 2, "Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
+    ]);
+    json["MediaSources"] = serde_json::json!([
+        {"Id": id, "Name": "2160p", "Type": "Default", "RunTimeTicks": 2 * HOUR, "Size": 58_300_000_000u64, "MediaStreams": json["MediaStreams"]},
+        {"Id": "ab10", "Name": "1080p", "Type": "Default", "RunTimeTicks": 2 * HOUR, "Size": 9_800_000_000u64, "MediaStreams": hd},
+        {"Id": "e0c0", "Name": "Extended Cut", "Type": "Default", "RunTimeTicks": HOUR * 5 / 2, "Size": 12_400_000_000u64, "MediaStreams": hd},
+    ]);
+    serde_json::from_value(json).expect("made-up versions")
+}
+
 /// What the server says of a film: a 4K HDR10 file in Matroska, with
 /// DTS-HD MA audio the box can't decode.
 fn details() -> crate::api::Details {
-    serde_json::from_value(serde_json::json!({
+    serde_json::from_value(details_json()).expect("made-up details")
+}
+
+fn details_json() -> serde_json::Value {
+    serde_json::json!({
         "Genres": ["Science Fiction", "Drama", "Adventure"],
         "CommunityRating": 7.84,
         "CriticRating": 83,
@@ -360,8 +392,7 @@ fn details() -> crate::api::Details {
             {"Index": 3, "Type": "Subtitle", "Codec": "subrip", "Language": "eng"},
             {"Index": 4, "Type": "Subtitle", "Codec": "subrip", "Language": "fre"},
         ],
-    }))
-    .expect("made-up details")
+    })
 }
 
 fn seasons(series: &str) -> Vec<Item> {

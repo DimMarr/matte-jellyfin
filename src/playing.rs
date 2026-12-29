@@ -10,6 +10,7 @@ use crate::api::{Api, Details, Item, Kind, MediaStream};
 use crate::system::player::{About, Chapter, Credit, Subtitle, MAX_SUBTITLES};
 use crate::tracks::{self, Choice, Override, Prefs, Sub};
 use matte_storage::CacheStorage;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The poster the player shows, 2:3, at twice its size on the stage.
@@ -28,6 +29,7 @@ fn key(id: &str) -> String {
 
 /// What is fetched before playing.
 pub struct Fetched {
+    /// Its chapters are those of the version played.
     pub details: Details,
     /// The file as it is, with the tracks to start with.
     pub plan: Plan,
@@ -37,16 +39,29 @@ pub struct Fetched {
 
 /// The item's details and its poster, and the file with the tracks the
 /// user's settings (`known` when the server can't be asked now) and the
-/// viewer's `over` choose (on a worker thread). The poster is best effort:
+/// viewer's choices take (on a worker thread): the `version` they chose,
+/// else Jellyfin's default, and the tracks chosen for it in `over`. The poster is best effort:
 /// without it, About shows the rest. The file always goes as it is: the
 /// player decides what it can decode, the server never converts it.
-pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage, over: Override, known: Prefs) -> Result<Fetched, matte_http::Error> {
-    let details = api.details(&item.id)?;
+pub fn fetch(
+    api: &Api,
+    item: &Item,
+    cache: &CacheStorage,
+    version: Option<&str>,
+    over: &HashMap<String, Override>,
+    known: Prefs,
+) -> Result<Fetched, matte_http::Error> {
+    let mut details = api.details(&item.id)?;
+    let source = details.version(version).map_or(&item.id, |v| &v.id).clone();
+    if source != item.id {
+        // The item's chapters are of its own file: another cut has others.
+        // Without them, none rather than wrong ones.
+        details.chapters = api.details(&source).map(|d| d.chapters).unwrap_or_default();
+    }
     let poster = poster(api, item, cache);
     // Their settings as they are now: changed on another device meanwhile.
     let prefs = api.account().map(|a| a.tracks).unwrap_or(known);
-    let choice = tracks::choose(&details.media_streams, &prefs, &over);
-    let plan = Plan::direct_with(api, &item.id, &details.media_streams, choice);
+    let plan = Plan::of(api, &item.id, &details, version, over, &prefs);
     Ok(Fetched { details, plan, poster })
 }
 
@@ -55,6 +70,8 @@ pub fn fetch(api: &Api, item: &Item, cache: &CacheStorage, over: Override, known
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub url: String,
+    /// The version played; the item's id when it has only one.
+    pub source: String,
     /// Names this playback to the server.
     pub session: String,
     /// The starting tracks (decision 0062): the file's own audio and
@@ -72,7 +89,8 @@ impl Plan {
     /// details couldn't be fetched.
     pub fn direct(api: &Api, id: &str) -> Plan {
         Plan {
-            url: api.stream_url(id),
+            url: api.stream_url(id, id),
+            source: id.into(),
             session: crate::session::device_id(),
             audio_stream: None,
             subtitle_stream: None,
@@ -81,15 +99,24 @@ impl Plan {
         }
     }
 
-    /// The file as it is, with these tracks (what `streams` says of it).
-    pub fn direct_with(api: &Api, id: &str, streams: &[MediaStream], choice: Choice) -> Plan {
+    /// The `version` chosen of a title (or its default one), with the
+    /// tracks the viewer chose for it, else those of their settings.
+    pub fn of(api: &Api, id: &str, details: &Details, version: Option<&str>, over: &HashMap<String, Override>, prefs: &Prefs) -> Plan {
+        let source = details.version(version).map_or(id, |v| &v.id);
+        let streams = details.streams(version);
+        let choice = tracks::choose(streams, prefs, &over.get(source).copied().unwrap_or_default());
+        Plan::direct_with(api, id, source, streams, choice)
+    }
+
+    /// The file `source` as it is, with these tracks (what `streams` says of it).
+    fn direct_with(api: &Api, id: &str, source: &str, streams: &[MediaStream], choice: Choice) -> Plan {
         let external: Vec<&MediaStream> =
             streams.iter().filter(|s| s.kind == "Subtitle" && s.is_external && s.is_text_subtitle_stream).take(MAX_SUBTITLES).collect();
         let subtitles: Vec<Subtitle> = external
             .iter()
             .enumerate()
             .filter_map(|(n, s)| {
-                let url = api.server_url(&format!("/Videos/{id}/{id}/Subtitles/{}/0/Stream.vtt", s.index))?;
+                let url = api.server_url(&format!("/Videos/{id}/{source}/Subtitles/{}/0/Stream.vtt", s.index))?;
                 Some(subtitle(url, s, n + 1))
             })
             .collect();
@@ -104,7 +131,15 @@ impl Plan {
                 None => subtitle_stream = Some(i),
             },
         }
-        Plan { audio_stream: choice.audio, subtitle_stream, subtitle_external, subtitles, ..Plan::direct(api, id) }
+        Plan {
+            url: api.stream_url(id, source),
+            source: source.into(),
+            audio_stream: choice.audio,
+            subtitle_stream,
+            subtitle_external,
+            subtitles,
+            ..Plan::direct(api, id)
+        }
     }
 }
 
@@ -285,21 +320,39 @@ mod tests {
     }
 
     #[test]
+    fn the_version_chosen_is_played_with_its_own_tracks() {
+        let d: Details = serde_json::from_str(
+            r#"{"MediaSources":[
+                {"Id":"00ff","MediaStreams":[{"Type":"Audio","Index":1},{"Type":"Audio","Index":2}]},
+                {"Id":"00ee","MediaStreams":[{"Type":"Audio","Index":1},{"Type":"Audio","Index":2},
+                    {"Type":"Subtitle","Index":3,"IsExternal":true,"IsTextSubtitleStream":true}]}]}"#,
+        )
+        .unwrap();
+        let over = HashMap::from([("00ff".to_string(), Override { audio: Some(2), subtitle: None })]);
+        let p = Plan::of(&api(), "00ff", &d, None, &over, &Prefs::default());
+        assert_eq!((p.source.as_str(), p.audio_stream), ("00ff", Some(2)));
+        let p = Plan::of(&api(), "00ff", &d, Some("00ee"), &over, &Prefs::default());
+        assert_eq!((p.source.as_str(), p.audio_stream), ("00ee", None), "the tracks were chosen for the other file");
+        assert_eq!(p.url, "http://nas:8096/Videos/00ff/stream?static=true&mediaSourceId=00ee");
+        assert_eq!(p.subtitles[0].url, "http://nas:8096/Videos/00ff/00ee/Subtitles/3/0/Stream.vtt");
+    }
+
+    #[test]
     fn a_file_played_as_it_is_starts_with_the_chosen_tracks_of_the_file() {
         // English sound, the French subtitles are a file next to the video.
-        let p = Plan::direct_with(&api(), "00ff", &streams(), Choice { audio: Some(2), subtitle: Sub::Stream(4) });
+        let p = Plan::direct_with(&api(), "00ff", "00ff", &streams(), Choice { audio: Some(2), subtitle: Sub::Stream(4) });
         assert_eq!(p.url, "http://nas:8096/Videos/00ff/stream?static=true&mediaSourceId=00ff");
         assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external), (Some(2), None, Some(0)));
         assert_eq!(p.subtitles.len(), 1);
         assert_eq!(p.subtitles[0].url, "http://nas:8096/Videos/00ff/00ff/Subtitles/4/0/Stream.vtt");
         assert_eq!((p.subtitles[0].language.as_deref(), p.subtitles[0].name.as_deref()), (Some("fre"), Some("French")));
         // An embedded one is the file's, by its number; none at all is -1.
-        let p = Plan::direct_with(&api(), "00ff", &streams(), Choice { audio: None, subtitle: Sub::Stream(3) });
+        let p = Plan::direct_with(&api(), "00ff", "00ff", &streams(), Choice { audio: None, subtitle: Sub::Stream(3) });
         assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external), (None, Some(3), None));
-        let p = Plan::direct_with(&api(), "00ff", &streams(), Choice { audio: None, subtitle: Sub::Off });
+        let p = Plan::direct_with(&api(), "00ff", "00ff", &streams(), Choice { audio: None, subtitle: Sub::Off });
         assert_eq!((p.subtitle_stream, p.subtitle_external), (Some(-1), None));
         // No opinion: the player's pick, the file next to the video offered.
-        let p = Plan::direct_with(&api(), "00ff", &streams(), AUTO);
+        let p = Plan::direct_with(&api(), "00ff", "00ff", &streams(), AUTO);
         assert_eq!((p.audio_stream, p.subtitle_stream, p.subtitle_external, p.subtitles.len()), (None, None, None, 1));
     }
 }

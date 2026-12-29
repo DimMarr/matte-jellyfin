@@ -180,6 +180,49 @@ pub struct Details {
     /// The file's video, audio and subtitle streams.
     #[serde(deserialize_with = "or_default")]
     pub media_streams: Vec<MediaStream>,
+    /// Its files: more than one when the title has several versions.
+    #[serde(deserialize_with = "or_default")]
+    pub media_sources: Vec<Version>,
+}
+
+impl Details {
+    /// The versions to choose from, in the server's order: those with a
+    /// file, and an id that can go into a URL.
+    pub fn versions(&self) -> Vec<&Version> {
+        self.media_sources.iter().filter(|v| is_id(&v.id) && v.kind != "Placeholder").collect()
+    }
+
+    /// The version `chosen`, else the first: Jellyfin's default. None when
+    /// the server names none: the item is its own only file.
+    pub fn version(&self, chosen: Option<&str>) -> Option<&Version> {
+        let all = self.versions();
+        all.iter().find(|v| Some(v.id.as_str()) == chosen).or(all.first()).copied()
+    }
+
+    /// The streams of the version `chosen` (or the default one).
+    pub fn streams(&self, chosen: Option<&str>) -> &[MediaStream] {
+        self.version(chosen).map(|v| v.media_streams.as_slice()).filter(|s| !s.is_empty()).unwrap_or(&self.media_streams)
+    }
+}
+
+/// One file of a title (Jellyfin's media source): "2160p", "Director's Cut".
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Version {
+    /// The id of the version's own item.
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
+    /// What follows the title in the file's name, or the whole name.
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    /// "Default", "Grouping", or "Placeholder" when there is no file.
+    #[serde(rename = "Type", deserialize_with = "or_default")]
+    pub kind: String,
+    pub run_time_ticks: Option<u64>,
+    /// In bytes.
+    pub size: Option<u64>,
+    #[serde(deserialize_with = "or_default")]
+    pub media_streams: Vec<MediaStream>,
 }
 
 /// One stream of an item's file, as the server describes it.
@@ -1130,7 +1173,7 @@ impl Api {
 
     /// Genres, people, chapters and streams of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
-        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams", self.user_id()))
+        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters,MediaStreams,MediaSources", self.user_id()))
     }
 
     /// The films and shows of the server a person is in, newest first.
@@ -1247,9 +1290,10 @@ impl Api {
     }
 
     /// The file itself, as it is: `static` means never transcoded. The
-    /// token goes in the headers.
-    pub fn stream_url(&self, id: &str) -> String {
-        format!("{}/Videos/{id}/stream?static=true&mediaSourceId={id}", self.url)
+    /// token goes in the headers. `source` is the version, `id` itself when
+    /// there is only one.
+    pub fn stream_url(&self, id: &str, source: &str) -> String {
+        format!("{}/Videos/{id}/stream?static=true&mediaSourceId={source}", self.url)
     }
 
     /// A path on the server (a subtitle file's) as a URL of this server, else None. Only a path on
@@ -1271,7 +1315,7 @@ impl Api {
         Some(format!("{}{path}{query}", self.url))
     }
 
-    pub fn report(&self, what: Report, id: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
+    pub fn report(&self, what: Report, id: &str, source: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
         let path = match what {
             Report::Started => "/Sessions/Playing",
             Report::Progress => "/Sessions/Playing/Progress",
@@ -1279,7 +1323,7 @@ impl Api {
         };
         let body = serde_json::json!({
             "ItemId": id,
-            "MediaSourceId": id,
+            "MediaSourceId": source,
             "PlaySessionId": play_session,
             "PositionTicks": position_ms.saturating_mul(TICKS_PER_MS),
             "IsPaused": paused,
@@ -1637,7 +1681,7 @@ mod tests {
     #[test]
     fn progress_reports() {
         let (api, rx) = server(204, "");
-        api.report(Report::Progress, "00ff", "ps", 1500, true).unwrap();
+        api.report(Report::Progress, "00ff", "00ff", "ps", 1500, true).unwrap();
         let (line, _, body) = rx.recv().unwrap();
         assert!(line.starts_with("POST /Sessions/Playing/Progress "));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1719,6 +1763,34 @@ mod tests {
     }
 
     #[test]
+    fn the_first_version_is_the_default_one() {
+        let d: Details = serde_json::from_str(
+            r#"{"MediaStreams":[{"Type":"Audio","Index":9}],"MediaSources":[
+                {"Id":"../x","Name":"Not an id"},
+                {"Id":"0c","Name":"No file","Type":"Placeholder"},
+                {"Id":"0a","Name":"2160p","Type":"Default","MediaStreams":[{"Type":"Audio","Index":1}]},
+                {"Id":"0b","Name":"1080p","Type":"Grouping","MediaStreams":[{"Type":"Audio","Index":2}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(d.versions().iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["2160p", "1080p"]);
+        assert_eq!(d.version(None).unwrap().id, "0a");
+        assert_eq!((d.version(Some("0b")).unwrap().id.as_str(), d.streams(Some("0b"))[0].index), ("0b", 2));
+        assert_eq!(d.version(Some("gone")).unwrap().id, "0a", "a version removed meanwhile");
+        let d: Details = serde_json::from_str(r#"{"MediaStreams":[{"Type":"Audio","Index":9}],"MediaSources":null}"#).unwrap();
+        assert!(d.version(None).is_none());
+        assert_eq!(d.streams(None)[0].index, 9);
+    }
+
+    #[test]
+    fn a_report_names_the_version_played() {
+        let (api, rx) = server(200, "");
+        api.report(Report::Stopped, "0a", "0b", "s", 1000, true).unwrap();
+        let (_, _, body) = rx.recv().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&v["ItemId"], &v["MediaSourceId"]), (&"0a".into(), &"0b".into()));
+    }
+
+    #[test]
     fn marking_watched_and_unwatched() {
         let (api, rx) = server(200, "{}");
         api.mark_played("0a").unwrap();
@@ -1733,8 +1805,8 @@ mod tests {
     #[test]
     fn the_stream_is_the_file_itself_without_the_token() {
         let (api, _rx) = server(200, "");
-        let u = api.stream_url("00ff");
-        assert!(u.ends_with("/Videos/00ff/stream?static=true&mediaSourceId=00ff"));
+        let u = api.stream_url("00ff", "00ee");
+        assert!(u.ends_with("/Videos/00ff/stream?static=true&mediaSourceId=00ee"));
         assert!(!u.contains("t0k"));
     }
 }

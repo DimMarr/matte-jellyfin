@@ -274,6 +274,8 @@ enum Act {
     Cast,
     /// The audio track and subtitles this title starts with.
     Tracks,
+    /// Which of its files plays.
+    Versions,
 }
 
 impl Page {
@@ -340,6 +342,8 @@ fn episode_number(i: &Item, season: bool) -> String {
 struct Playing {
     api: Api,
     item: Item,
+    /// The version played; the item's id when it has only one.
+    source: String,
     /// The file's streams, as the server described them: what to name when
     /// it can't be played.
     streams: Vec<api::MediaStream>,
@@ -359,6 +363,7 @@ struct Told {
     api: Api,
     what: Report,
     id: String,
+    source: String,
     session: String,
     position_ms: u64,
     paused: bool,
@@ -416,6 +421,8 @@ enum Over {
     Audio,
     /// Its subtitles.
     Subtitles,
+    /// The page's title: which of its files plays.
+    Versions,
 }
 
 /// The episode after the one that just ended, starting by itself unless
@@ -527,6 +534,8 @@ enum Open {
     Subtitle(Option<i64>),
     /// Back to the user's Jellyfin settings.
     SettingsTracks,
+    /// Play this version of the title in front (its id).
+    Version(String),
 }
 
 /// A yes-or-no filter.
@@ -563,9 +572,14 @@ struct Jellyfin {
     /// The signed-in user's audio and subtitle settings, as the server said
     /// when they came in use and when a title was played.
     prefs: tracks::Prefs,
-    /// What the viewer chose for a title (by id) over those, kept while the
-    /// app runs.
+    /// What the viewer chose for a file (by its version's id, the title's
+    /// own when it has only one) over those, kept while the app runs.
     tracks: HashMap<String, tracks::Override>,
+    /// The version the viewer chose for a title (by id), as long.
+    versions: HashMap<String, String>,
+    /// Versions that are items of their own, by id, as the server has them:
+    /// since Jellyfin 12, each keeps its own place.
+    places: HashMap<String, Item>,
     /// The Account panel in front offers "Change picture": as known when
     /// it opened, so no row appears above the focused one.
     panel_picture: bool,
@@ -780,6 +794,8 @@ fn main() {
         may_change_picture: HashMap::new(),
         prefs: tracks::Prefs::default(),
         tracks: HashMap::new(),
+        versions: HashMap::new(),
+        places: HashMap::new(),
         panel_picture: false,
         bank: Vec::new(),
         found: Vec::new(),
@@ -1017,15 +1033,22 @@ fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle
                     continue;
                 }
             };
-            let tell = || t.api.report(t.what, &t.id, &t.session, t.position_ms, t.paused);
+            let tell = || t.api.report(t.what, &t.id, &t.source, &t.session, t.position_ms, t.paused);
             let mut r = tell();
             let (server, user) = (t.api.url.clone(), t.api.user_id().to_string());
             if r.is_err() && t.what == Report::Stopped {
                 // The one that keeps the place: kept at once (the app may be
                 // closing), then tried again.
                 let at = unsent::now();
-                let u =
-                    unsent::Unsent { server: server.clone(), user: user.clone(), id: t.id.clone(), session: t.session.clone(), position_ms: t.position_ms, at };
+                let u = unsent::Unsent {
+                    server: server.clone(),
+                    user: user.clone(),
+                    id: t.id.clone(),
+                    source: t.source.clone(),
+                    session: t.session.clone(),
+                    position_ms: t.position_ms,
+                    at,
+                };
                 unsent::keep(&store, u);
                 std::thread::sleep(Duration::from_secs(2));
                 r = tell();
@@ -1041,15 +1064,21 @@ fn teller(store: matte_storage::LocalStorage) -> Option<(Sender<Job>, JoinHandle
                 Err(e) => log::warn!("jellyfin: can't tell the server {:?}: {e}", t.what),
             }
             if t.what == Report::Stopped {
-                // Its place, as the server has it now.
-                if let Ok(item) = t.api.item(&t.id) {
-                    later(move |j| {
-                        // Ids of another server may be the same.
-                        if j.api().is_some_and(|a| a.same_session(&t.api)) {
-                            j.item_changed(item);
+                // Its place, as the server has it now: the title's, and the
+                // version's own.
+                let item = t.api.item(&t.id).ok();
+                let version = if t.source != t.id { t.api.item(&t.source).ok() } else { None };
+                later(move |j| {
+                    // Ids of another server may be the same.
+                    if j.api().is_some_and(|a| a.same_session(&t.api)) {
+                        if let Some(v) = version {
+                            j.place_known(v);
                         }
-                    });
-                }
+                        if let Some(i) = item {
+                            j.item_changed(i);
+                        }
+                    }
+                });
             }
         }
     });
@@ -1077,7 +1106,7 @@ fn flush(store: &matte_storage::LocalStorage, api: &Api) {
                 back.extend(kept[i..].iter().cloned());
                 break;
             }
-            Ok(_) => match api.report(Report::Stopped, &u.id, &u.session, u.position_ms, true) {
+            Ok(_) => match api.report(Report::Stopped, &u.id, if u.source.is_empty() { &u.id } else { &u.source }, &u.session, u.position_ms, true) {
                 Ok(()) => log::info!("jellyfin: told a missed stop at {} ms", u.position_ms),
                 Err(e) => {
                     log::info!("jellyfin: places not told yet: {e}");
@@ -1156,6 +1185,8 @@ impl Jellyfin {
         // Another user's settings and choices aren't this one's.
         self.prefs = tracks::Prefs::default();
         self.tracks.clear();
+        self.versions.clear();
+        self.places.clear();
         self.attempt += 1;
         self.views.clear();
         self.home = Home::default();
@@ -2488,6 +2519,18 @@ impl Jellyfin {
                 }));
                 rows
             }
+            Some(Over::Versions) => {
+                let Some((p, d)) = self.pages.last().and_then(|p| Some((p, p.details.as_ref()?))) else { return vec![] };
+                let now = self.version_of(p);
+                d.versions()
+                    .iter()
+                    .enumerate()
+                    .map(|(n, v)| {
+                        let (label, detail) = title::version_label(v, n + 1);
+                        row(&label, &detail, if v.id == now { "check" } else { "" }, Open::Version(v.id.clone()))
+                    })
+                    .collect()
+            }
             Some(Over::Genre) => {
                 let now = self.filter().genre;
                 let mut rows = vec![row("Any genre", "", if now.is_none() { "check" } else { "" }, Open::Genre(None))];
@@ -2623,7 +2666,7 @@ impl Jellyfin {
             return p.children.iter().enumerate().map(|(i, c)| (row(&c.name, &c.role, "", "folder"), Act::Child(i))).collect();
         }
         if p.playable() {
-            let at = p.item.resume_ms();
+            let at = self.resume_of(p);
             if at > 0 {
                 rows.push((row(&format!("Resume from {}", fmt_duration(at)), "", "", "play"), Act::Play(p.item.clone(), at)));
                 rows.push((row("Start over", "", "From the beginning", "restart"), Act::Play(p.item.clone(), 0)));
@@ -2667,10 +2710,18 @@ impl Jellyfin {
             }
         }
         if p.playable() {
+            // Several files of it: which one plays.
+            if let Some(d) = p.details.as_ref().filter(|d| d.versions().len() > 1) {
+                let now = self.version_of(p);
+                let label = d.versions().iter().enumerate().find(|(_, v)| v.id == now).map(|(n, v)| title::version_label(v, n + 1));
+                let (name, detail) = label.unwrap_or_default();
+                let value = [name, detail].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ");
+                rows.push((row("Version", "", &value, "film"), Act::Versions));
+            }
             // Something to choose from: another sound, or a subtitle.
-            let d = p.details.as_ref().filter(|d| tracks::audio_tracks(&d.media_streams).len() > 1 || !tracks::subtitle_tracks(&d.media_streams).is_empty());
-            if let Some(d) = d {
-                let (audio, subtitles) = tracks::summary(&d.media_streams, self.tracks_of(p));
+            let streams = self.streams_of(p);
+            if tracks::audio_tracks(streams).len() > 1 || !tracks::subtitle_tracks(streams).is_empty() {
+                let (audio, subtitles) = tracks::summary(streams, self.tracks_of(p));
                 let subtitles = if subtitles == "Automatic" { String::new() } else { format!("Subtitles {}", subtitles.to_lowercase()) };
                 let value = [audio, subtitles].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ");
                 rows.push((row("Audio & subtitles", "", &value, "subtitles"), Act::Tracks));
@@ -2893,6 +2944,20 @@ impl Jellyfin {
                 self.close_over();
                 self.nav.pop();
                 self.choose_tracks(|o| o.subtitle = Some(i));
+            }
+            // Back on the page, on the same button: Play may have become
+            // Resume and Start over.
+            Open::Version(id) => {
+                self.close_over();
+                self.nav.pop();
+                self.keeping_button(|j| {
+                    if let Some(p) = j.pages.last() {
+                        j.versions.insert(p.item.id.clone(), id);
+                    }
+                });
+                if let Some(id) = self.pages.last().map(|p| p.item.id.clone()) {
+                    self.load_place(&id);
+                }
             }
             Open::SettingsTracks => {
                 self.choose_tracks(|o| *o = tracks::Override::default());
@@ -3180,6 +3245,7 @@ impl Jellyfin {
                     for p in j.pages.iter_mut().filter(|p| p.item.id == of && !p.cast) {
                         p.set_details(d.clone());
                     }
+                    j.load_place(&of);
                 }
                 Err(e) => log::info!("jellyfin: no details for {of}: {}", explain(&e)),
             },
@@ -3243,29 +3309,100 @@ impl Jellyfin {
         );
     }
 
+    /// The version the title of `page` plays: the one chosen, else the
+    /// server's first. The title's own id when it has only one.
+    fn version_of<'a>(&'a self, page: &'a Page) -> &'a str {
+        page.details.as_ref().and_then(|d| d.version(self.chosen_version(&page.item.id))).map_or(&page.item.id, |v| &v.id)
+    }
+
+    fn chosen_version(&self, id: &str) -> Option<&str> {
+        self.versions.get(id).map(String::as_str)
+    }
+
+    /// The streams of that version.
+    fn streams_of<'a>(&self, page: &'a Page) -> &'a [api::MediaStream] {
+        page.details.as_ref().map(|d| d.streams(self.chosen_version(&page.item.id))).unwrap_or_default()
+    }
+
+    /// The title of `page`, as long as the version it plays.
+    fn item_of(&self, page: &Page) -> Item {
+        let mut item = page.item.clone();
+        if let Some(v) = page.details.as_ref().and_then(|d| d.version(self.chosen_version(&item.id))) {
+            item.run_time_ticks = v.run_time_ticks.or(item.run_time_ticks);
+        }
+        item
+    }
+
+    /// Where the title of `page` was left. Up to Jellyfin 10.11 its versions
+    /// share one place, the title's; since 12 each has its own: that one
+    /// counts when it isn't older. Else the title's, so that changing
+    /// version in the middle goes on from there.
+    fn resume_of(&self, page: &Page) -> u64 {
+        let own = self.places.get(self.version_of(page)).filter(|v| v.resume_ms() > 0 && v.last_played_s() >= page.item.last_played_s());
+        let at = own.unwrap_or(&page.item).resume_ms();
+        // Past the end of a shorter cut.
+        if self.item_of(page).runtime_ms().is_some_and(|end| at >= end) {
+            return 0;
+        }
+        at
+    }
+
+    /// Ask the server where the version of title `id` in use was left, when
+    /// it is another item than the title. Best effort.
+    fn load_place(&mut self, id: &str) {
+        let Some(version) = self.pages.iter().find(|p| p.item.id == id && !p.cast).map(|p| self.version_of(p).to_string()) else { return };
+        if version == id {
+            return;
+        }
+        self.ask(
+            move |api| api.item(&version),
+            |j, r| {
+                if let Ok(v) = r {
+                    j.place_known(v);
+                }
+            },
+        );
+    }
+
+    /// The server's word on a version of a title.
+    fn place_known(&mut self, version: Item) {
+        self.keeping_button(|j| {
+            j.places.insert(version.id.clone(), version);
+        });
+    }
+
+    /// Do `change`, the focus staying on the page's Version button if it
+    /// was there, whatever buttons come or go before it.
+    fn keeping_button(&mut self, change: impl FnOnce(&mut Self)) {
+        let at = |j: &Self| j.page_rows().iter().position(|(_, a)| matches!(a, Act::Versions));
+        let focused = self.place() == Place::Page && at(self) == Some(self.nav.row);
+        change(self);
+        if let Some(i) = at(self).filter(|_| focused) {
+            self.nav.row = i;
+        }
+    }
+
     /// What the viewer chose for the title of `page` over the user's settings.
     fn tracks_of(&self, page: &Page) -> tracks::Choice {
-        let over = self.tracks.get(&page.item.id).copied().unwrap_or_default();
-        page.details
-            .as_ref()
-            .map(|d| tracks::choose(&d.media_streams, &self.prefs, &over))
-            .unwrap_or(tracks::Choice { audio: None, subtitle: tracks::Sub::Auto })
+        let over = self.tracks.get(self.version_of(page)).copied().unwrap_or_default();
+        tracks::choose(self.streams_of(page), &self.prefs, &over)
     }
 
     /// The streams of the page in front and what it starts with.
     fn page_tracks(&self) -> Option<(Vec<api::MediaStream>, tracks::Choice)> {
         let p = self.pages.last()?;
-        Some((p.details.as_ref()?.media_streams.clone(), self.tracks_of(p)))
+        p.details.as_ref()?;
+        Some((self.streams_of(p).to_vec(), self.tracks_of(p)))
     }
 
     /// The viewer's choices for the page in front, if any.
     fn page_override(&self) -> Option<tracks::Override> {
-        self.tracks.get(&self.pages.last()?.item.id).copied()
+        self.tracks.get(self.version_of(self.pages.last()?)).copied()
     }
 
     /// Change what the viewer chose for the page in front.
     fn choose_tracks(&mut self, change: impl FnOnce(&mut tracks::Override)) {
-        let Some(id) = self.pages.last().map(|p| p.item.id.clone()) else { return };
+        let Some(id) = self.pages.last().map(|p| self.version_of(p).to_string()) else { return };
         let o = self.tracks.entry(id.clone()).or_default();
         change(o);
         if o.is_empty() {
@@ -3284,6 +3421,12 @@ impl Jellyfin {
             Act::Retry => self.load_children(),
             Act::Cast => self.open_cast(),
             Act::Tracks => self.open_over(Over::Tracks),
+            Act::Versions => {
+                let now = self.version_of(p);
+                let at = p.details.as_ref().and_then(|d| d.versions().iter().position(|v| v.id == now));
+                self.open_over(Over::Versions);
+                self.nav.row = at.unwrap_or(0);
+            }
             // A show or a season: every episode of it, asked first.
             Act::Mark(watched) if matches!(p.item.kind, Kind::Series | Kind::Season) => self.open_over(Over::Ask(Question::Mark(watched))),
             Act::Mark(watched) => {
@@ -3408,6 +3551,8 @@ impl Jellyfin {
         }
         for i in 0..self.pages.len() {
             self.load_children_at(i);
+            let id = self.pages[i].item.id.clone();
+            self.load_place(&id);
         }
         self.load_targets();
         self.refresh_home_rows();
@@ -3457,13 +3602,12 @@ impl Jellyfin {
         if self.api().is_none() || self.starting {
             return;
         }
-        let (over, prefs) = (self.tracks.get(&item.id).copied().unwrap_or_default(), self.prefs.clone());
+        let (version, over, prefs) = (self.versions.get(&item.id).cloned(), self.tracks.clone(), self.prefs.clone());
         if system::headless() {
             // No server to ask: the page's details are what is known.
             let fetched = self.api().zip(self.pages.last().filter(|p| p.item.id == item.id)).and_then(|(api, p)| {
                 let d = p.details.clone()?;
-                let choice = tracks::choose(&d.media_streams, &prefs, &over);
-                Some(playing::Fetched { plan: playing::Plan::direct_with(&api, &item.id, &d.media_streams, choice), details: d, poster: None })
+                Some(playing::Fetched { plan: playing::Plan::of(&api, &item.id, &d, version.as_deref(), &over, &prefs), details: d, poster: None })
             });
             return self.start_playing(item, at_ms, fetched);
         }
@@ -3471,7 +3615,7 @@ impl Jellyfin {
         let cache = self.app.cache_storage().clone();
         let it = item.clone();
         self.ask(
-            move |api| playing::fetch(&api, &it, &cache, over, prefs),
+            move |api| playing::fetch(&api, &it, &cache, version.as_deref(), &over, prefs),
             move |j, r| {
                 j.starting = false;
                 let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
@@ -3480,13 +3624,18 @@ impl Jellyfin {
         );
     }
 
-    fn start_playing(&mut self, item: Item, at_ms: u64, fetched: Option<playing::Fetched>) {
+    fn start_playing(&mut self, mut item: Item, at_ms: u64, fetched: Option<playing::Fetched>) {
         let Some(api) = self.api() else { return };
         let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
         let server = self.session.server().map(|s| s.title().to_string()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let (plan, about, chapters, streams) = match fetched {
-            Some(f) => (f.plan, Some(playing::about(&item, &f.details, f.poster.as_deref())), playing::chapters(&f.details), f.details.media_streams),
+            Some(f) => {
+                let streams = f.details.streams(Some(&f.plan.source)).to_vec();
+                // As long as the version played.
+                item.run_time_ticks = f.details.version(Some(&f.plan.source)).and_then(|v| v.run_time_ticks).or(item.run_time_ticks);
+                (f.plan, Some(playing::about(&item, &f.details, f.poster.as_deref())), playing::chapters(&f.details), streams)
+            }
             None => (playing::Plan::direct(&api, &item.id), None, vec![], vec![]),
         };
         let url = plan.url.clone();
@@ -3510,7 +3659,7 @@ impl Jellyfin {
             subtitle_external: plan.subtitle_external,
         });
         let resume_ms = (at_ms > 0).then_some(at_ms);
-        self.playing = Some(Playing { api, item, streams, url, session: plan.session, started: false, resume_ms, last_ms: at_ms });
+        self.playing = Some(Playing { api, item, source: plan.source, streams, url, session: plan.session, started: false, resume_ms, last_ms: at_ms });
     }
 
     fn tell(&mut self, what: Report, position: u64, paused: bool) {
@@ -3522,7 +3671,7 @@ impl Jellyfin {
                 position
             }
         };
-        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), session: p.session.clone(), position_ms, paused };
+        let told = Told { api: p.api.clone(), what, id: p.item.id.clone(), source: p.source.clone(), session: p.session.clone(), position_ms, paused };
         self.teller_job(Job::Tell(told));
     }
 
@@ -3870,6 +4019,7 @@ impl Jellyfin {
                     "restart" => icons.get_restart(),
                     "check" => icons.get_check(),
                     "subtitles" => icons.get_subtitles(),
+                    "film" => icons.get_film(),
                     "heart" | "heart-solid" => HEART.into(),
                     _ => Default::default(),
                 },
@@ -3956,10 +4106,8 @@ impl Jellyfin {
                 let d = p.details.as_ref();
                 PageFacts {
                     facts: d.map(title::facts).unwrap_or_default().into(),
-                    badges: ModelRc::new(VecModel::from(
-                        d.map(|d| title::badges(&d.media_streams)).unwrap_or_default().into_iter().map(SharedString::from).collect::<Vec<_>>(),
-                    )),
-                    tracks: d.map(|d| title::tracks(&d.media_streams)).unwrap_or_default().into(),
+                    badges: ModelRc::new(VecModel::from(title::badges(self.streams_of(p)).into_iter().map(SharedString::from).collect::<Vec<_>>())),
+                    tracks: title::tracks(self.streams_of(p)).into(),
                 }
             }
             None => PageFacts::default(),
@@ -4507,6 +4655,10 @@ impl Jellyfin {
                 title = "Subtitles".into();
                 info = "Shown from the start. You can still change them while it plays.".into();
             }
+            Place::Over if matches!(self.over.last(), Some(Over::Versions)) => {
+                title = "Version".into();
+                info = "The file that plays, until the app closes. Otherwise the server's first.".into();
+            }
             Place::Over if matches!(self.over.last(), Some(Over::Decade)) => {
                 title = "Decade".into();
                 info = "Only the titles released in these ten years.".into();
@@ -4592,7 +4744,7 @@ impl Jellyfin {
             Place::Page => {
                 if let Some(p) = self.pages.last() {
                     title = full_name(&p.item);
-                    info = if p.cast { "Cast & crew".into() } else { details(&p.item, p.details.as_ref()) };
+                    info = if p.cast { "Cast & crew".into() } else { details(&self.item_of(p), p.details.as_ref()) };
                     overview = if p.cast { String::new() } else { p.item.overview.clone() };
                     // On a season's episode: its own title, air date and overview.
                     let buttons = self.page_rows().iter().filter(|(_, a)| !matches!(a, Act::Child(_))).count();
@@ -4620,7 +4772,16 @@ impl Jellyfin {
         ui.set_error(place == Place::Over && self.error.is_some());
         ui.set_step(match self.over.last() {
             Some(
-                Over::Account | Over::ServerSettings | Over::Ask(_) | Over::Sort | Over::Genre | Over::Decade | Over::Tracks | Over::Audio | Over::Subtitles,
+                Over::Account
+                | Over::ServerSettings
+                | Over::Ask(_)
+                | Over::Sort
+                | Over::Genre
+                | Over::Decade
+                | Over::Tracks
+                | Over::Audio
+                | Over::Subtitles
+                | Over::Versions,
             ) => 0,
             _ if self.addressing() => 1,
             _ => 2,
