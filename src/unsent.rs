@@ -18,6 +18,9 @@ pub struct Unsent {
     pub server: String,
     pub user: String,
     pub id: String,
+    /// The version played; empty in places kept before versions were told.
+    #[serde(default)]
+    pub source: String,
     pub session: String,
     pub position_ms: u64,
     /// When it stopped, in seconds since 1970.
@@ -104,7 +107,7 @@ mod tests {
     use super::*;
 
     fn u(server: &str, id: &str, at: u64) -> Unsent {
-        Unsent { server: server.into(), user: "u1".into(), id: id.into(), session: "s".into(), position_ms: 1000, at }
+        Unsent { server: server.into(), user: "u1".into(), id: id.into(), source: id.into(), session: "s".into(), position_ms: 1000, at }
     }
 
     #[test]

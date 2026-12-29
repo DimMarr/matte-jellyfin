@@ -391,3 +391,38 @@ fn without_a_choice_the_play_request_names_no_track() {
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
     assert!(!play.contains("audio_stream") && !play.contains("subtitle_stream"), "{play}");
 }
+
+/// The film's page with its versions, the focus on "Version".
+const VERSIONS: &str = "library-demo right down ok versions-demo right";
+
+fn played(name: &str, script: &str) -> String {
+    let (_, log) = render(name, script);
+    log.lines().find(|l| l.contains(r#""type":"play""#)).unwrap_or_else(|| panic!("nothing played: {log}")).to_string()
+}
+
+#[test]
+fn a_film_with_versions_plays_the_first_unless_another_is_chosen() {
+    let play = played("version-first", &format!("{VERSIONS} left ok"));
+    assert!(play.contains("/Videos/f000/stream?static=true&mediaSourceId=f000"), "{play}");
+    // The list opens on the one in use; back on the page, Play is to the left.
+    let play = played("version-second", &format!("{VERSIONS} ok down ok left ok"));
+    assert!(play.contains("/Videos/f000/stream?static=true&mediaSourceId=ab10"), "{play}");
+}
+
+#[test]
+fn tracks_chosen_for_a_version_are_not_anothers() {
+    // French subtitles (stream 4) for the 4K file, then the 1080p one.
+    let french = "right ok down ok down down ok back";
+    let play = played("version-tracks", &format!("{VERSIONS} {french} left left ok"));
+    assert!(play.contains(r#""subtitle_stream":4"#), "{play}");
+    let play = played("version-no-tracks", &format!("{VERSIONS} {french} left ok down ok left ok"));
+    assert!(play.contains("mediaSourceId=ab10") && !play.contains("subtitle_stream"), "{play}");
+}
+
+#[test]
+fn a_version_resumes_from_its_own_place() {
+    // "Start over" comes before the button in focus, which keeps it: the
+    // way back to "Resume" is two to the left.
+    let play = played("version-place", &format!("{VERSIONS} ok down down ok place-demo left left ok"));
+    assert!(play.contains("mediaSourceId=e0c0") && play.contains(r#""start_ms":1800000"#), "{play}");
+}

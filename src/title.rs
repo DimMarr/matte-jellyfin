@@ -1,7 +1,7 @@
 //! What a title's page says of it beyond its name: ratings, genres, who
 //! made it, what the file is like (4K, HDR, 5.1, languages), and its cast.
 
-use crate::api::{Details, Item, MediaStream, Person};
+use crate::api::{Details, Item, MediaStream, Person, Version};
 
 /// Cards on a title's cast shelf.
 const CAST: usize = 20;
@@ -73,6 +73,39 @@ pub fn badges(streams: &[MediaStream]) -> Vec<String> {
         }
     }
     v
+}
+
+/// A version's row: ("Director's Cut", "1080p · 5.1 · 2 h 35 min · 12.4 GB").
+/// `n` names one the server doesn't.
+pub fn version_label(v: &Version, n: usize) -> (String, String) {
+    let name = match v.name.trim() {
+        "" => format!("Version {n}"),
+        name => name.to_string(),
+    };
+    let mut detail = badges(&v.media_streams);
+    if let Some(r) = resolution(&v.media_streams).filter(|r| !detail.iter().any(|d| d == r)) {
+        detail.insert(0, r.into());
+    }
+    // Said by the name already ("2160p", "4K").
+    detail.retain(|d| !name.eq_ignore_ascii_case(d) && !(d == "4K" && name.eq_ignore_ascii_case("2160p")));
+    if let Some(ms) = v.run_time_ticks.map(|t| t / 10_000).filter(|ms| *ms > 0) {
+        detail.push(crate::minutes(ms));
+    }
+    if let Some(b) = v.size.filter(|b| *b > 0) {
+        detail.push(if b >= 1_000_000_000 { format!("{:.1} GB", b as f64 / 1e9) } else { format!("{} MB", (b / 1_000_000).max(1)) });
+    }
+    (name, detail.join(" · "))
+}
+
+/// "4K", "1080p", "720p": by the width first, as a wide film's height is cut.
+fn resolution(streams: &[MediaStream]) -> Option<&'static str> {
+    let s = streams.iter().find(|s| s.kind == "Video")?;
+    let (w, h) = (s.width.unwrap_or(0), s.height.unwrap_or(0));
+    [("4K", 3800, 2000), ("1440p", 2500, 1400), ("1080p", 1800, 1000), ("720p", 1200, 700)]
+        .into_iter()
+        .find(|(_, min_w, min_h)| w >= *min_w || h >= *min_h)
+        .map(|(name, ..)| name)
+        .or((w > 0 || h > 0).then_some("SD"))
 }
 
 /// "English" for "eng"; the code itself, upper case, when unknown.
@@ -175,6 +208,22 @@ mod tests {
         let plain = [video(1920, "SDR"), audio("eng", 6, "None")];
         assert_eq!(badges(&plain), ["5.1"]);
         assert!(badges(&[video(1280, ""), audio("eng", 2, "")]).is_empty());
+    }
+
+    #[test]
+    fn a_version_says_how_it_differs() {
+        let v = Version {
+            name: "Director's Cut".into(),
+            run_time_ticks: Some(90 * 60 * 10_000_000),
+            size: Some(12_430_000_000),
+            media_streams: vec![video(1920, "SDR"), audio("eng", 6, "")],
+            ..Default::default()
+        };
+        let length = crate::minutes(90 * 60_000);
+        assert_eq!(version_label(&v, 1), ("Director's Cut".into(), format!("1080p · 5.1 · {length} · 12.4 GB")));
+        let v = Version { name: "1080p".into(), run_time_ticks: None, size: Some(700_000_000), ..v };
+        assert_eq!(version_label(&v, 1).1, "5.1 · 700 MB", "its name says 1080p already");
+        assert_eq!(version_label(&Version::default(), 2), ("Version 2".into(), String::new()));
     }
 
     #[test]

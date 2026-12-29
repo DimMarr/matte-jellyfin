@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Several versions of a film (or of an episode) can be played: when the
+  server has more than one file for it (4K and 1080p, a director's cut…),
+  its page has a *Version* button, which lists them with their quality,
+  length and size. The first plays unless another is chosen, as in
+  Jellyfin; the choice is kept until the app closes. The page's labels,
+  audio, subtitles and chapters are those of the version chosen.
+
 ## [0.8.1] - 2026-12-28
 
 ### Added
